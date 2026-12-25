@@ -1,0 +1,452 @@
+{
+  "captured": "2026-12-25, luci-app-fcc 1.2.4-r1 on 192.168.10.157 (OpenWrt 25.12.7 x86_64), local mode, no FCC runtime installed",
+  "envelope": {
+    "error_status": 400,
+    "error_content_type": "application/json",
+    "error_shape": {
+      "error": "string"
+    },
+    "get_on_post_action": {
+      "error": "this action requires POST"
+    }
+  },
+  "actions": {
+    "status": {
+      "method": "GET",
+      "shape": {
+        "luci_fcc": "object",
+        "fcc": "object",
+        "server": "object",
+        "sessions": "object",
+        "system": "object",
+        "agents": "object"
+      }
+    },
+    "status_refresh": {
+      "method": "POST",
+      "shape": {
+        "luci_fcc": "object",
+        "fcc": "object",
+        "server": "object",
+        "sessions": "object",
+        "system": "object",
+        "agents": "object"
+      }
+    },
+    "doctor": {
+      "method": "GET",
+      "shape": {
+        "install_allowed": "bool",
+        "fail_count": "int",
+        "warn_count": "int",
+        "packages": "array",
+        "checks": "array"
+      },
+      "check_shape": {
+        "status": "string",
+        "name": "string",
+        "value": "string",
+        "requirement": "string",
+        "hint": "string"
+      }
+    },
+    "update_check": {
+      "method": "GET",
+      "shape": "relayed update.sh check JSON",
+      "router_note": "takes longer than 60s without network; shape comes from script"
+    },
+    "log": {
+      "method": "GET",
+      "shape": {
+        "name": "string",
+        "lines": "array"
+      },
+      "extra_when_present": {
+        "path": "string"
+      },
+      "missing_shape": {
+        "name": "string",
+        "lines": "array",
+        "missing": true
+      },
+      "default_name": "fcc-runtime.log"
+    },
+    "agents": {
+      "method": "GET",
+      "shape": {
+        "ok": "bool",
+        "target": "string",
+        "agents": "object",
+        "server": "object"
+      }
+    },
+    "agent_versions": {
+      "method": "POST",
+      "shape": "relayed agent.sh versions --refresh JSON"
+    },
+    "install_runtime": {
+      "method": "POST",
+      "shape": {
+        "ok": true,
+        "started": true,
+        "pid": "int",
+        "lock": "install",
+        "log": "fcc-runtime.log"
+      }
+    },
+    "reinstall_runtime": {
+      "method": "POST",
+      "shape": {
+        "ok": true,
+        "started": true,
+        "pid": "int",
+        "lock": "install",
+        "log": "fcc-runtime.log"
+      }
+    },
+    "uninstall_runtime": {
+      "method": "POST",
+      "shape": {
+        "ok": true,
+        "started": true,
+        "pid": "int",
+        "lock": "install",
+        "log": "fcc-runtime.log"
+      }
+    },
+    "update_runtime": {
+      "method": "POST",
+      "shape": {
+        "ok": true,
+        "started": true,
+        "pid": "int",
+        "lock": "update",
+        "log": "fcc-update.log"
+      }
+    },
+    "job": {
+      "method": "GET",
+      "shape": {
+        "running": "bool",
+        "lock": "string",
+        "log": "string",
+        "lines": "array",
+        "runtime_installed": "bool"
+      }
+    },
+    "server": {
+      "method": "POST",
+      "shape": {
+        "ok": "bool",
+        "op": "string",
+        "remote_stopped": "bool",
+        "output": "string"
+      }
+    },
+    "remote_get": {
+      "method": "GET",
+      "shape": {
+        "ok": "bool",
+        "config": "object",
+        "key_ready": "bool",
+        "key_state": "string",
+        "public_key": "string",
+        "trusted": "bool",
+        "ready": "bool",
+        "tunnel_running": "bool",
+        "tunnel_port": "int",
+        "ssh_available": "bool",
+        "ssh_client": "string",
+        "keygen_available": "bool",
+        "scan_available": "bool"
+      },
+      "config_shape": {
+        "target": "string",
+        "host": "string",
+        "user": "string",
+        "ssh_port": "string",
+        "admin_port": "string",
+        "platform": "string",
+        "service": "string",
+        "fingerprint": "string",
+        "workdir_enabled": "bool",
+        "workdir": "string"
+      }
+    },
+    "remote_set": {
+      "method": "POST",
+      "shape": {
+        "ok": "bool",
+        "changed": "bool",
+        "trust_reset": "bool",
+        "service_reset": "bool",
+        "workdir_reset": "bool"
+      }
+    },
+    "remote_mode": {
+      "method": "POST",
+      "shape": {
+        "ok": "bool",
+        "mode": "string",
+        "local_stopped": "bool",
+        "remote_stopped": "bool"
+      }
+    },
+    "remote_keygen": {
+      "method": "POST",
+      "shape": "relayed remote.sh keygen JSON"
+    },
+    "remote_trust": {
+      "method": "POST",
+      "shape": "relayed remote.sh trust JSON"
+    },
+    "remote_forget": {
+      "method": "POST",
+      "shape": "relayed remote.sh forget JSON"
+    },
+    "remote_test": {
+      "method": "POST",
+      "shape": "relayed remote.sh test JSON"
+    },
+    "remote_control": {
+      "method": "POST",
+      "shape": "relayed remote.sh control JSON"
+    },
+    "remote_running": {
+      "method": "GET",
+      "shape": {
+        "ok": "bool",
+        "error": "string"
+      }
+    },
+    "remote_helper": {
+      "method": "GET",
+      "shape": {
+        "ok": "bool",
+        "error": "string"
+      }
+    },
+    "sessions": {
+      "method": "GET",
+      "shape": "array of session objects"
+    },
+    "session_create": {
+      "method": "POST",
+      "shape": "session.sh create JSON"
+    },
+    "session_output": {
+      "method": "GET",
+      "shape": {
+        "name": "string",
+        "offset": "int",
+        "reset": "bool",
+        "alive": "bool",
+        "eof": "bool",
+        "exit_code": "int|null",
+        "cols": "int",
+        "rows": "int",
+        "data": "base64 string"
+      }
+    },
+    "session_input": {
+      "method": "POST",
+      "shape": {
+        "ok": true
+      }
+    },
+    "session_resize": {
+      "method": "POST",
+      "shape": {
+        "ok": true
+      }
+    },
+    "session_capture": {
+      "method": "GET",
+      "shape": {
+        "name": "string",
+        "data": "base64 string",
+        "cursor": "object|null"
+      }
+    },
+    "session_close": {
+      "method": "POST",
+      "shape": {
+        "ok": true
+      }
+    },
+    "session_cleanup": {
+      "method": "POST",
+      "shape": {
+        "ok": true
+      }
+    },
+    "session_close_all": {
+      "method": "POST",
+      "shape": "relayed session.sh close-all JSON"
+    },
+    "session_close_later": {
+      "method": "POST",
+      "shape": {
+        "ok": true
+      }
+    },
+    "console": {
+      "method": "GET",
+      "shape": {
+        "ok": "bool",
+        "target": "string",
+        "fcc_root": "string",
+        "agents": "object"
+      },
+      "lan_extra": {
+        "host": "string",
+        "user": "string",
+        "workdir_enabled": "bool",
+        "workdir": "string",
+        "running": "bool"
+      }
+    },
+    "console_target": {
+      "method": "GET",
+      "shape": {
+        "target": "string",
+        "host": "string",
+        "user": "string",
+        "workdir_enabled": "bool",
+        "workdir": "string",
+        "fcc_root": "string"
+      }
+    },
+    "config_get": {
+      "method": "GET",
+      "shape": {
+        "config": "object",
+        "fcc_root": "string",
+        "runtime_installed": "bool",
+        "luci_version": "string"
+      },
+      "config_shape": {
+        "enabled": "string",
+        "port": "int",
+        "backup_path": "string",
+        "auto_start": "string",
+        "log_level": "string",
+        "bind": "string",
+        "install_path": "string"
+      }
+    },
+    "config_set": {
+      "method": "POST",
+      "shape": {
+        "ok": true,
+        "applied": "bool",
+        "restarted": "bool",
+        "path_changed": "bool",
+        "firewall": "string",
+        "fcc_root": "string"
+      }
+    }
+  },
+  "special_routes": {
+    "popout": {
+      "method": "GET",
+      "invalid_session_status": 400,
+      "invalid_session_content_type": "text/plain",
+      "invalid_session_body": "unknown session\n"
+    },
+    "adminproxy": {
+      "methods": [
+        "GET",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+        "HEAD"
+      ],
+      "max_body_bytes": 1048576,
+      "unavailable_status": 502,
+      "unavailable_content_type": "text/html",
+      "unavailable_title": "FCC Admin unavailable"
+    },
+    "fcc-term": {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "output",
+        "input"
+      ],
+      "max_input_bytes": 65536,
+      "input_max_bytes": 8192,
+      "poll_cap_bytes": 262144,
+      "max_out_bytes": 4194304,
+      "trim_to_bytes": 1048576,
+      "wait_max_secs": 25,
+      "tick_ms": 10
+    }
+  },
+  "baseline_samples": {
+    "config_get": {
+      "config": {
+        "enabled": "1",
+        "port": 8082,
+        "backup_path": "/tmp/fcc",
+        "auto_start": "1",
+        "log_level": "info",
+        "bind": "127.0.0.1",
+        "install_path": "/opt/fcc"
+      },
+      "fcc_root": "/opt/fcc",
+      "runtime_installed": false,
+      "luci_version": "1.2.4"
+    },
+    "job_idle": {
+      "running": false,
+      "lock": "install",
+      "log": "fcc-runtime.log",
+      "lines": [],
+      "runtime_installed": false
+    },
+    "log_missing": {
+      "name": "fcc-runtime.log",
+      "lines": [],
+      "missing": true
+    },
+    "sessions_empty": [],
+    "console_target_local": {
+      "target": "local",
+      "host": "",
+      "user": "",
+      "workdir_enabled": false,
+      "workdir": "",
+      "fcc_root": "/opt/fcc"
+    },
+    "status_keys": [
+      "luci_fcc",
+      "fcc",
+      "server",
+      "sessions",
+      "system",
+      "agents"
+    ],
+    "doctor_check_names_sample": [
+      "Architecture",
+      "Kernel",
+      "OpenWrt"
+    ]
+  },
+  "performance_baseline": {
+    "router": "192.168.10.157",
+    "captured": "2026-12-25",
+    "fcc_term_loopback_ms": {
+      "output_get_wait0": 11.0,
+      "input_post_min": 6.8,
+      "input_post_max": 11.0,
+      "subsequent_output_get_min": 12.2,
+      "subsequent_output_get_max": 14.9
+    },
+    "notes": "curl wall time over SSH tunnel to uhttpd; input POST used ?action=input with same-origin Origin. Full browser key-to-echo baseline (49-85ms) recorded in migration plan; compare distribution after Phase 5.",
+    "adminproxy_unavailable_502_bytes": 580
+  }
+}
