@@ -22,9 +22,10 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 
 POT="$ROOT/po/templates/fcc.pot"
 PO="$ROOT/po/zh_Hans/fcc.po"
-VIEWS="$ROOT/luasrc/view/fcc"
+VIEWS="$ROOT/ucode/template/fcc"
 JS="$ROOT/htdocs/luci-static/resources/fcc"
-CTRL="$ROOT/luasrc/controller"
+CTRL="$ROOT/ucode/controller"
+MENU="$ROOT/root/usr/share/luci/menu.d/luci-app-fcc.json"
 
 # Emit one "msgid<TAB>msgstr" line per catalogue entry, skipping the header
 # entry (msgid ""). The parser lives in tests/po.awk so this file contains no
@@ -55,9 +56,10 @@ test_every_translatable_string_reaches_the_pot() {
 	_ts_pot="$(msgids_of "$POT" | LC_ALL=C sort -u)"
 	_ts_bad=""
 
-	for _ts_f in "$VIEWS"/*.htm; do
+	for _ts_f in "$VIEWS"/*.ut; do
 		[ -f "$_ts_f" ] || continue
-		_ts_s="$(grep -o '<%:[^%]*%>' "$_ts_f" | sed 's/^<%://; s/%>$//' \
+		_ts_s="$({ grep -o '_("[^"]*")' "$_ts_f" | sed 's/^_("//; s/")$//'
+		           grep -o "_('[^']*')" "$_ts_f" | sed "s/^_('//; s/')$//"; } \
 			| sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$')"
 		[ -n "$_ts_s" ] || continue
 		while IFS= read -r _ts_one; do
@@ -82,11 +84,11 @@ $_ts_s
 EOF
 	done
 
-	# The controller names the tab bar and the Services menu, so its strings
+	# The controller names any menu strings it passes to _(), so its strings
 	# are user-visible translations just like a view's — and they are the ones
 	# with no second copy anywhere: a view can stop printing a page title
 	# without that title leaving the UI.
-	for _ts_f in "$CTRL"/*.lua; do
+	for _ts_f in "$CTRL"/*.uc; do
 		[ -f "$_ts_f" ] || continue
 		_ts_s="$(grep -o '_("[^"]*")' "$_ts_f" | sed 's/^_("//; s/")$//' \
 			| grep -v '^$')"
@@ -98,6 +100,17 @@ EOF
 $_ts_s
 EOF
 	done
+
+	# The tab bar's titles live in menu.d and are translated by LuCI's client,
+	# not printed by a template; they must be in the catalogue too.
+	_ts_s="$(grep -o '"title": "[^"]*"' "$MENU" | sed 's/^"title": "//; s/"$//')"
+	[ -n "$_ts_s" ] || continue
+	while IFS= read -r _ts_one; do
+		printf '%s\n' "$_ts_pot" | grep -Fxq -- "$_ts_one" \
+			|| _ts_bad="$_ts_bad menu.d:[$_ts_one]"
+	done <<EOF
+$_ts_s
+EOF
 
 	assert_eq "" "$(printf '%s' "$_ts_bad" | sed 's/^ //')" \
 		"every <%:…%> and FCC._(…) string is in the template"
@@ -123,19 +136,22 @@ test_pot_has_no_orphans() {
 	# The other direction: an entry nobody references means a string was deleted
 	# from the UI but left in the template, which would ship a dead translation.
 	_ts_src="$({
-		for _ts_f in "$VIEWS"/*.htm; do
+		for _ts_f in "$VIEWS"/*.ut; do
 			[ -f "$_ts_f" ] || continue
-			grep -o '<%:[^%]*%>' "$_ts_f" | sed 's/^<%://; s/%>$//'
+			grep -o '_("[^"]*")' "$_ts_f" | sed 's/^_("//; s/")$//'
+			grep -o "_('[^']*')" "$_ts_f" | sed "s/^_('//; s/')$//"
 		done
 		for _ts_f in "$JS"/*.js; do
 			[ -f "$_ts_f" ] || continue
 			grep -o "FCC\._('[^']*')" "$_ts_f" | sed "s/^FCC\._('//; s/')$//"
 			grep -o 'FCC\._("[^"]*")' "$_ts_f" | sed 's/^FCC\._("//; s/")$//'
 		done
-		for _ts_f in "$CTRL"/*.lua; do
+		for _ts_f in "$CTRL"/*.uc; do
 			[ -f "$_ts_f" ] || continue
 			grep -o '_("[^"]*")' "$_ts_f" | sed 's/^_("//; s/")$//'
+			grep -o "_('[^']*')" "$_ts_f" | sed "s/^_('//; s/')$//"
 		done
+		grep -o '"title": "[^"]*"' "$MENU" | sed 's/^"title": "//; s/"$//'
 	} | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' | LC_ALL=C sort -u)"
 
 	_ts_bad=""
@@ -232,7 +248,7 @@ test_the_install_tab_is_named_install_and_deploy_in_chinese() {
 	# English interface shows, which the request explicitly rules out.
 	_ts_en="$(po_pairs "$POT" | awk -F'\t' '$1 == "Install" { print $2 }')"
 	assert_eq "" "$_ts_en" "the template leaves the label untranslated, so English stays Install"
-	assert_contains "$(cat "$CTRL/fcc.lua")" '"fcc", "install"}, template("fcc/install"), _("Install"), 40' \
+	assert_contains "$(cat "$MENU")" '"title": "Install"' \
 		"the tab is declared with the bare English label"
 }
 

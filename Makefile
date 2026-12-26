@@ -122,19 +122,38 @@ define Package/luci-app-fcc/install
 	# Section 39: procd cannot write a service's output to a file, so the
 	# server is started through this wrapper, which redirects and execs.
 	$(INSTALL_BIN) ./root/usr/libexec/fcc/server-run.sh $(1)/usr/libexec/fcc/server-run.sh
+	$(INSTALL_BIN) ./root/usr/libexec/fcc/server.sh $(1)/usr/libexec/fcc/server.sh
+	$(INSTALL_BIN) ./root/usr/libexec/fcc/service.sh $(1)/usr/libexec/fcc/service.sh
 
-	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/controller
-	$(INSTALL_DATA) ./luasrc/controller/fcc.lua $(1)/usr/lib/lua/luci/controller/fcc.lua
-	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/view/fcc
-	$(INSTALL_DATA) ./luasrc/view/fcc/console.htm $(1)/usr/lib/lua/luci/view/fcc/console.htm
-	$(INSTALL_DATA) ./luasrc/view/fcc/install.htm $(1)/usr/lib/lua/luci/view/fcc/install.htm
-	$(INSTALL_DATA) ./luasrc/view/fcc/config.htm $(1)/usr/lib/lua/luci/view/fcc/config.htm
-	$(INSTALL_DATA) ./luasrc/view/fcc/info.htm $(1)/usr/lib/lua/luci/view/fcc/info.htm
-	# The standalone window's page. It is a view like the others, but it renders
-	# without the theme's header and footer: see luasrc/view/fcc/popout.htm.
-	$(INSTALL_DATA) ./luasrc/view/fcc/popout.htm $(1)/usr/lib/lua/luci/view/fcc/popout.htm
-	# luasrc/ maps onto /usr/lib/lua/luci/, so luasrc/fcc/util.lua is the module
-	# luci.fcc.util. Installing it anywhere else makes require() fail.
+	# ucode modules: fcc.* resolves from /usr/share/ucode/fcc/, the LuCI
+	# controller from /usr/share/ucode/luci/controller/, and templates from
+	# /usr/share/ucode/luci/template/.
+	$(INSTALL_DIR) $(1)/usr/share/ucode/fcc
+	$(INSTALL_DATA) ./ucode/fcc/api.uc $(1)/usr/share/ucode/fcc/api.uc
+	$(INSTALL_DATA) ./ucode/fcc/agents.uc $(1)/usr/share/ucode/fcc/agents.uc
+	$(INSTALL_DATA) ./ucode/fcc/codec.uc $(1)/usr/share/ucode/fcc/codec.uc
+	$(INSTALL_DATA) ./ucode/fcc/config.uc $(1)/usr/share/ucode/fcc/config.uc
+	$(INSTALL_DATA) ./ucode/fcc/exec.uc $(1)/usr/share/ucode/fcc/exec.uc
+	$(INSTALL_DATA) ./ucode/fcc/jobs.uc $(1)/usr/share/ucode/fcc/jobs.uc
+	$(INSTALL_DATA) ./ucode/fcc/paths.uc $(1)/usr/share/ucode/fcc/paths.uc
+	$(INSTALL_DATA) ./ucode/fcc/paths_state.uc $(1)/usr/share/ucode/fcc/paths_state.uc
+	$(INSTALL_DATA) ./ucode/fcc/server.uc $(1)/usr/share/ucode/fcc/server.uc
+	$(INSTALL_DATA) ./ucode/fcc/sessions.uc $(1)/usr/share/ucode/fcc/sessions.uc
+	$(INSTALL_DATA) ./ucode/fcc/validate.uc $(1)/usr/share/ucode/fcc/validate.uc
+	$(INSTALL_DIR) $(1)/usr/share/ucode/luci/controller
+	$(INSTALL_DATA) ./ucode/controller/fcc.uc $(1)/usr/share/ucode/luci/controller/fcc.uc
+	$(INSTALL_DIR) $(1)/usr/share/ucode/luci/template/fcc
+	$(INSTALL_DATA) ./ucode/template/fcc/console.ut $(1)/usr/share/ucode/luci/template/fcc/console.ut
+	$(INSTALL_DATA) ./ucode/template/fcc/config.ut $(1)/usr/share/ucode/luci/template/fcc/config.ut
+	$(INSTALL_DATA) ./ucode/template/fcc/info.ut $(1)/usr/share/ucode/luci/template/fcc/info.ut
+	$(INSTALL_DATA) ./ucode/template/fcc/install.ut $(1)/usr/share/ucode/luci/template/fcc/install.ut
+	$(INSTALL_DATA) ./ucode/template/fcc/popout.ut $(1)/usr/share/ucode/luci/template/fcc/popout.ut
+	$(INSTALL_DIR) $(1)/usr/share/luci/menu.d
+	$(INSTALL_DATA) ./root/usr/share/luci/menu.d/luci-app-fcc.json $(1)/usr/share/luci/menu.d/luci-app-fcc.json
+
+	# Lua modules that are still in use: the Admin reverse proxy (until it is
+	# ported to ucode) and the fast console CGI. luasrc/ maps onto
+	# /usr/lib/lua/luci/, so require("luci.fcc.<name>") needs this exact path.
 	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/fcc
 	$(INSTALL_DATA) ./luasrc/fcc/adminproxy.lua $(1)/usr/lib/lua/luci/fcc/adminproxy.lua
 	$(INSTALL_DATA) ./luasrc/fcc/agents.lua $(1)/usr/lib/lua/luci/fcc/agents.lua

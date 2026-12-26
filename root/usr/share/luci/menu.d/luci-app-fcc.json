@@ -1,0 +1,107 @@
+{
+	"admin/services/fcc": {
+		"title": "FCC Agent",
+		"order": 60,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-fcc" ]
+		}
+	},
+	"admin/services/fcc/console": {
+		"title": "Web Console",
+		"order": 10,
+		"action": {
+			"type": "function",
+			"module": "luci.controller.fcc",
+			"function": "action_page",
+			"parameters": [ "console" ]
+		},
+		"depends": {
+			"acl": [ "luci-app-fcc" ]
+		}
+	},
+	"admin/services/fcc/config": {
+		"title": "Configuration Management",
+		"order": 20,
+		"action": {
+			"type": "function",
+			"module": "luci.controller.fcc",
+			"function": "action_page",
+			"parameters": [ "config" ]
+		},
+		"depends": {
+			"acl": [ "luci-app-fcc" ]
+		}
+	},
+	"admin/services/fcc/info": {
+		"title": "Basic Information",
+		"order": 30,
+		"action": {
+			"type": "function",
+			"module": "luci.controller.fcc",
+			"function": "action_page",
+			"parameters": [ "info" ]
+		},
+		"depends": {
+			"acl": [ "luci-app-fcc" ]
+		}
+	},
+	"admin/services/fcc/install": {
+		"title": "Install",
+		"order": 40,
+		"action": {
+			"type": "function",
+			"module": "luci.controller.fcc",
+			"function": "action_page",
+			"parameters": [ "install" ]
+		},
+		"depends": {
+			"acl": [ "luci-app-fcc" ]
+		}
+	},
+	"admin/services/fcc/popout": {
+		"action": {
+			"type": "function",
+			"module": "luci.controller.fcc",
+			"function": "action_page",
+			"parameters": [ "popout" ]
+		},
+		"depends": {
+			"acl": [ "luci-app-fcc" ]
+		},
+		"firstchild_ineligible": true
+	},
+	"admin/services/fcc/api/*": {
+		"action": {
+			"type": "function",
+			"module": "luci.controller.fcc",
+			"function": "action_api"
+		},
+		"depends": {
+			"acl": [ "luci-app-fcc" ]
+		}
+	},
+	"admin/services/fcc/adminproxy": {
+		"action": {
+			"type": "call",
+			"module": "luci.fcc.adminproxy",
+			"function": "serve"
+		},
+		"depends": {
+			"acl": [ "luci-app-fcc" ]
+		},
+		"firstchild_ineligible": true
+	},
+	"admin/services/fcc/adminproxy/*": {
+		"action": {
+			"type": "call",
+			"module": "luci.fcc.adminproxy",
+			"function": "serve"
+		},
+		"depends": {
+			"acl": [ "luci-app-fcc" ]
+		}
+	}
+}

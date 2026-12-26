@@ -14,6 +14,8 @@ import * as api from 'fcc.api';
 import * as jobs from 'fcc.jobs';
 import { make, uptime_secs } from './ucode_helpers.uc';
 
+let ctrl = require('controller.fcc');
+
 // stdin probe mode: the shell harness pipes a large body in and checks that
 // fs.stdin reads it whole (LuCI's http.content() caps at 100 kB).
 if (getenv("FCC_UCODE_STDIN_PROBE")) {
@@ -144,23 +146,105 @@ let t = make();
 		"missing path exists");
 }
 
-function fake_http(method, form) {
+function fake_http(method, form, env) {
 	let state = {
 		method: method,
 		form: form == null ? {} : form,
+		env: env == null ? {} : env,
 		body: null,
 		content_type: null,
 		status_code: null,
-		status_msg: null
+		status_msg: null,
+		headers: [],
+		cookies: {},
+		events: null
 	};
 	let h = {
-		getenv: (name) => name == "REQUEST_METHOD" ? state.method : null,
+		getenv: (name) => {
+			if (name == "REQUEST_METHOD")
+				return state.method;
+			return state.env[name] == null ? null : state.env[name];
+		},
 		formvalue: (name) => state.form[name] == null ? null : state.form[name],
 		prepare_content: (mime) => { state.content_type = mime; },
 		write: (text) => { state.body = text; },
-		status: (code, msg) => { state.status_code = code; state.status_msg = msg; }
+		status: (code, msg) => { state.status_code = code; state.status_msg = msg; },
+		header: (name, value) => {
+			push(state.headers, name + ": " + value);
+			if (state.events != null)
+				push(state.events, "header");
+		},
+		getcookie: (name) => state.cookies[name] == null ? null : state.cookies[name]
 	};
 	return { http: h, state: state };
+};
+
+function fake_uci(init) {
+	let store = {};
+	if (init != null) {
+		for (let k in init)
+			store[k] = init[k];
+	}
+	let commits = 0;
+	let writes = [];
+	let cursor = {
+		get: (cfg, sec, opt) => store[opt] == null ? null : store[opt],
+		set: (cfg, sec, opt, val) => {
+			store[opt] = val;
+			push(writes, opt + "=" + val);
+		},
+		commit: (cfg) => { commits++; }
+	};
+	return {
+		cursor: cursor,
+		store: store,
+		writes: writes,
+		commits: () => commits,
+		clear_log: () => {
+			while (length(writes) > 0)
+				pop(writes);
+			commits = 0;
+		},
+		get: (opt) => store[opt] == null ? null : store[opt]
+	};
+};
+
+function ctrl_tmpdir() {
+	// valid_install_path rejects /tmp, so keep the fake install tree under the
+	// working directory where the controller tests can still create files.
+	let d = exec.run_line("/bin/sh", [ "-c",
+		"d=\"$PWD/.ucode-ctrl-$$-$(date +%s)\"; mkdir -p \"$d\" && printf '%s' \"$d\"" ]);
+	if (d == "")
+		d = sprintf("%s/.ucode-ctrl-%d", exec.run_line("/bin/sh", [ "-c", "pwd" ]), time());
+	exec.run_argv("/bin/mkdir", [ "-p", d ]);
+	return d;
+};
+
+function write_script(dir, name, body) {
+	let p = dir + "/" + name + ".sh";
+	fs.writefile(p, "#!/bin/sh\n" + body + "\n");
+	exec.run_argv("/bin/chmod", [ "+x", p ]);
+	return p;
+};
+
+function logging_script(dir, log, name, body) {
+	let pre = "printf '%s|' " + exec.shquote(name) + " >> " + exec.shquote(log) + "\n" +
+		"for a in \"$@\"; do printf '%s|' \"$a\" >> " + exec.shquote(log) + "; done\n" +
+		"printf '\\n' >> " + exec.shquote(log) + "\n";
+	return write_script(dir, name, pre + body);
+};
+
+function file_text(path) {
+	let v = paths.read_file(path);
+	return v == null ? "" : v;
+};
+
+function file_line(path) {
+	return trim(file_text(path));
+};
+
+function fake_env_http(method, form, extra) {
+	return fake_http(method, form, extra);
 };
 
 function jparse(text) {
@@ -488,6 +572,1031 @@ function jparse(text) {
 		t.eq("jobs/job_running_stale_no_pid", jobs.job_running(lockname), false);
 	}
 	exec.run_argv("/bin/rm", [ "-rf", lockpath ]);
+}
+
+
+// ---------------------------------------------------------------------------
+// controller — ucode actions against fake HTTP, UCI and backend scripts
+// ---------------------------------------------------------------------------
+{
+	let tmp = ctrl_tmpdir();
+	let libexec = tmp + "/libexec";
+	let answers = tmp + "/answers";
+	exec.run_argv("/bin/mkdir", [ "-p", libexec, answers ]);
+	let log = tmp + "/calls.log";
+	let q = (v) => exec.shquote(v);
+	let pr = (text) => "printf '%s\\n' " + q(text);
+	let clear_log = () => {
+		try { fs.unlink(log); }
+		catch (e) {}
+	};
+	let calls = () => trim(replace(file_text(log), /\n+$/, ""));
+	let answer = (name, text) => fs.writefile(answers + "/" + name + ".answer", text);
+	let unanswer = (name) => {
+		try { fs.unlink(answers + "/" + name + ".answer"); }
+		catch (e) {}
+	};
+	let fail_marker = (name, on) => {
+		let m = answers + "/" + name + ".fail";
+		if (on)
+			fs.writefile(m, "1\n");
+		else {
+			try { fs.unlink(m); }
+			catch (e) {}
+		}
+	};
+	let base = tmp + "/base";
+	exec.run_argv("/bin/mkdir", [ "-p", base + "/fcc/bin", base + "/fcc/logs" ]);
+	fs.writefile(base + "/fcc/bin/fcc-server", "");
+	let simple_script = (name, def) => logging_script(libexec, log, name,
+		"if [ -f " + q(answers + "/" + name + ".answer") + " ]; then cat " +
+		q(answers + "/" + name + ".answer") + "; else " + pr(def) + "; fi");
+
+	simple_script("status", "{\"ok\":true}");
+	simple_script("doctor", "{\"ok\":true}");
+	simple_script("remote", "{\"ok\":true}");
+	simple_script("agent", "{\"ok\":true}");
+	simple_script("server", "{\"ok\":true}");
+	simple_script("service", "{\"ok\":true,\"firewall\":\"unchanged\"}");
+	logging_script(libexec, log, "session",
+		"if [ -f " + q(answers + "/session.answer") + " ]; then cat " +
+		q(answers + "/session.answer") + "; else " + pr("{\"ok\":true}") + "; fi\n" +
+		"if [ -f " + q(answers + "/session.fail") + " ]; then exit 1; fi");
+	logging_script(libexec, log, "update",
+		"if [ \"$1\" = \"runtime\" ]; then " + pr("update-done") + "\n" +
+		"elif [ -f " + q(answers + "/update.answer") + " ]; then cat " +
+		q(answers + "/update.answer") + "\n" +
+		"else " + pr("{\"ok\":true}") + "; fi");
+	logging_script(libexec, log, "install",
+		"if grep -q '===== fcc job start ' " + q(base + "/fcc/logs/fcc-runtime.log") + "; then " + pr("marker=yes") + "\n" +
+		"else " + pr("marker=no") + "; fi\n" + pr("install-done"));
+
+	paths.set_libexec(libexec);
+	let use_uci = (init) => {
+		let u = fake_uci(init);
+		paths.set_uci_cursor(u.cursor);
+		return u;
+	};
+	let call_action = (name, method, form, env) => {
+		let f = fake_http(method, form, env);
+		http = f.http;
+		dispatcher = {
+			lang: "en",
+			error404: () => { f.state.not_found = true; }
+		};
+		include = null;
+		let handled = ctrl.action_api(name);
+		return {
+			state: f.state,
+			body: f.state.body,
+			json: jparse(f.state.body),
+			handled: handled
+		};
+	};
+	// config_get: saved values, runtime flag and defaults.
+	let u = use_uci({
+		install_path: base,
+		port: "9001",
+		bind: "192.168.10.156",
+		log_level: "warning",
+		enabled: "1",
+		auto_start: "0",
+		backup_path: tmp + "/backup"
+	});
+	let r = call_action("config_get", "GET", {});
+	t.eq("ctrl/config_get_ct", r.state.content_type, "application/json");
+	t.check("ctrl/config_get_json", r.json != null && r.json.config != null,
+		sprintf("body=%J", r.body));
+	if (r.json != null && r.json.config != null) {
+		t.eq("ctrl/config_get_bind", r.json.config.bind, "192.168.10.156");
+		t.eq("ctrl/config_get_port", r.json.config.port, 9001);
+		t.eq("ctrl/config_get_log_level", r.json.config.log_level, "warning");
+		t.eq("ctrl/config_get_enabled", r.json.config.enabled, "1");
+		t.eq("ctrl/config_get_auto_start", r.json.config.auto_start, "0");
+		t.eq("ctrl/config_get_install_path", r.json.config.install_path, base);
+		t.eq("ctrl/config_get_backup_path", r.json.config.backup_path, tmp + "/backup");
+		t.eq("ctrl/config_get_fcc_root", r.json.fcc_root, base + "/fcc");
+		t.eq("ctrl/config_get_runtime_installed", r.json.runtime_installed, true);
+		t.eq("ctrl/config_get_luci_version", r.json.luci_version, paths.luci_version());
+	}
+
+	u = use_uci({});
+	r = call_action("config_get", "GET", {});
+	if (r.json != null && r.json.config != null) {
+		t.eq("ctrl/config_get_default_bind", r.json.config.bind, "127.0.0.1");
+		t.eq("ctrl/config_get_default_port", r.json.config.port, 8082);
+		t.eq("ctrl/config_get_default_path", r.json.config.install_path, "/opt");
+		t.eq("ctrl/config_get_default_log", r.json.config.log_level, "info");
+		t.eq("ctrl/config_get_default_enabled", r.json.config.enabled, "1");
+		t.eq("ctrl/config_get_default_auto", r.json.config.auto_start, "1");
+		t.eq("ctrl/config_get_default_backup", r.json.config.backup_path, "/tmp/fcc");
+		t.eq("ctrl/config_get_default_root", r.json.fcc_root, "/opt/fcc");
+	}
+	else {
+		t.check("ctrl/config_get_defaults_parse", false, sprintf("body=%J", r.body));
+	}
+
+	// config_set: writes UCI once, then calls only service.sh apply.
+	u = use_uci({
+		install_path: "/opt", port: "8080", bind: "127.0.0.1",
+		log_level: "info", enabled: "0", auto_start: "1"
+	});
+	clear_log();
+	answer("service", "{\"ok\":true,\"firewall\":\"configured\"}\n");
+	r = call_action("config_set", "POST", {
+		install_path: base,
+		backup_path: tmp + "/backup",
+		port: "9001",
+		bind: "192.168.10.156",
+		log_level: "warning",
+		enabled: "1",
+		auto_start: "0"
+	});
+	t.check("ctrl/config_set_ok", r.json != null && r.json.ok == true &&
+		r.json.applied == true && r.json.restarted == true &&
+		r.json.path_changed == true && r.json.firewall == "configured" &&
+		r.json.fcc_root == base + "/fcc",
+		sprintf("body=%J", r.body));
+	t.eq("ctrl/config_set_commits", u.commits(), 1);
+	t.eq("ctrl/config_set_writes", join(",", u.writes),
+		"install_path=" + base + ",backup_path=" + tmp + "/backup" +
+		",port=9001,bind=192.168.10.156,log_level=warning,enabled=1,auto_start=0");
+	t.eq("ctrl/config_set_apply_argv", calls(), "service|apply|1|9001|192.168.10.156|");
+
+	// Save settings (apply=0): same writes, no service.sh call.
+	u = use_uci({
+		install_path: base, port: "9001", bind: "192.168.10.156",
+		log_level: "warning", enabled: "1", auto_start: "0"
+	});
+	clear_log();
+	r = call_action("config_set", "POST", {
+		install_path: base, port: "9002", bind: "127.0.0.1",
+		log_level: "info", enabled: "1", auto_start: "1", apply: "0"
+	});
+	t.check("ctrl/config_set_noapply_ok", r.json != null && r.json.ok == true &&
+		r.json.applied == false && r.json.restarted == false &&
+		r.json.path_changed == false && r.json.firewall == "unchanged",
+		sprintf("body=%J", r.body));
+	t.eq("ctrl/config_set_noapply_commits", u.commits(), 1);
+	t.eq("ctrl/config_set_noapply_port", u.get("port"), "9002");
+	t.eq("ctrl/config_set_noapply_no_service", calls(), "");
+	unanswer("service");
+
+	// Validation refusals write nothing and call nothing.
+	let bad_cases = [
+		[ "invalid install path", { install_path: "/etc/fcc", port: "9001", bind: "127.0.0.1" } ],
+		[ "invalid backup path", { install_path: base, backup_path: "/etc/fcc", port: "9001", bind: "127.0.0.1" } ],
+		[ "invalid port", { install_path: base, port: "70000", bind: "127.0.0.1" } ],
+		[ "invalid bind address", { install_path: base, port: "9001", bind: "localhost" } ],
+		[ "invalid log level", { install_path: base, port: "9001", bind: "127.0.0.1", log_level: "loud" } ]
+	];
+	for (let bc in bad_cases) {
+		u = use_uci({ install_path: "/opt" });
+		clear_log();
+		r = call_action("config_set", "POST", bc[1]);
+		t.check("ctrl/config_set_refuse_" + replace(bc[0], / /g, "_"),
+			r.state.status_code == 400 && r.json != null && r.json.error == bc[0] &&
+			length(u.writes) == 0 && u.commits() == 0 && calls() == "",
+			sprintf("status=%J body=%J writes=%J calls=%J",
+				r.state.status_code, r.body, u.writes, calls()));
+	}
+
+	// Every state-changing action refuses GET with the old envelope.
+	let mutating = [
+		"status_refresh", "agent_versions", "install_runtime",
+		"reinstall_runtime", "uninstall_runtime", "update_runtime",
+		"server", "remote_set", "remote_mode", "remote_keygen",
+		"remote_trust", "remote_forget", "remote_test", "remote_control",
+		"session_create", "session_input", "session_resize",
+		"session_close", "session_cleanup", "session_close_all",
+		"session_close_later", "config_set"
+	];
+	u = use_uci({ install_path: base });
+	clear_log();
+	let bad_gate = [];
+	for (let a in mutating) {
+		r = call_action(a, "GET", {});
+		if (r.state.status_code != 400 || r.json == null ||
+		    r.json.error != "this action requires POST")
+			push(bad_gate, a);
+	}
+	t.eq("ctrl/mutating_get_gate", join(",", bad_gate), "");
+	t.eq("ctrl/mutating_get_no_calls", calls(), "");
+
+	// Unknown and malformed action names call the dispatcher's 404.
+	let f = fake_http("GET", {});
+	http = f.http;
+	let not_found = false;
+	dispatcher = { error404: () => { not_found = true; } };
+	let handled = ctrl.action_api("no_such_action");
+	t.eq("ctrl/unknown_action_404", not_found, true);
+	t.eq("ctrl/unknown_action_false", handled, false);
+	t.check("ctrl/unknown_action_no_body", f.state.body == null);
+	not_found = false;
+	dispatcher = { error404: () => { not_found = true; } };
+	t.eq("ctrl/bad_action_name_false", ctrl.action_api("Bad-Name"), false);
+	t.eq("ctrl/bad_action_name_404", not_found, true);
+
+	// Monitor relays: non-JSON refusal, pretty JSON, CR refusal, argv.
+	u = use_uci({ install_path: base });
+	clear_log();
+	answer("status", "<html>the router did not answer</html>\n");
+	r = call_action("status", "GET", {});
+	t.check("ctrl/status_non_json", r.state.status_code == 400 &&
+		r.json != null &&
+		index(r.json.error, "status.sh answered with something that is not JSON") >= 0,
+		sprintf("body=%J", r.body));
+	t.eq("ctrl/status_argv", calls(), "status|");
+	unanswer("status");
+
+	clear_log();
+	answer("update", "{\n  \"ok\": true,\n  \"list\": []\n}\n");
+	r = call_action("update_check", "GET", {});
+	t.eq("ctrl/update_check_pretty", r.body, "{\n  \"ok\": true,\n  \"list\": []\n}\n");
+	t.eq("ctrl/update_check_argv", calls(), "update|check|");
+	unanswer("update");
+
+	clear_log();
+	answer("doctor", "{\"ok\":true,\"note\":\"a\rb\"}\n");
+	r = call_action("doctor", "GET", {});
+	t.check("ctrl/doctor_cr_refused", r.state.status_code == 400 && r.json != null &&
+		index(r.json.error, "doctor.sh answered with something that is not JSON") >= 0,
+		sprintf("body=%J", r.body));
+	unanswer("doctor");
+	clear_log();
+	r = call_action("doctor", "GET", { "agent": "bogus" });
+	t.check("ctrl/doctor_unknown_agent", r.json != null && r.json.error == "unknown agent" &&
+		calls() == "", sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	r = call_action("doctor", "GET", { "agent": "claude" });
+	t.check("ctrl/doctor_agent_ok", r.json != null && r.json.ok == true &&
+		calls() == "doctor|--json|--agents|claude|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+
+	// Simple relays and remote configuration actions.
+	clear_log();
+	answer("remote", "{\"ok\":true,\"checked\":true,\"running\":true}\n");
+	r = call_action("remote_running", "GET", {});
+	t.check("ctrl/remote_running_relay", r.json != null && r.json.running == true &&
+		r.json.checked == true && calls() == "remote|running|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	r = call_action("remote_get", "GET", {});
+	t.eq("ctrl/remote_get_argv", calls(), "remote|status|");
+	clear_log();
+	r = call_action("remote_helper", "GET", {});
+	t.eq("ctrl/remote_helper_argv", calls(), "remote|helper|");
+	unanswer("remote");
+
+	clear_log();
+	answer("remote", "{\"ok\":true}\n");
+	r = call_action("remote_keygen", "POST", {});
+	t.check("ctrl/remote_keygen", r.json != null && r.json.ok == true &&
+		calls() == "remote|keygen|", sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	r = call_action("remote_test", "POST", {});
+	t.eq("ctrl/remote_test_argv", calls(), "remote|test|");
+
+	u = use_uci({ install_path: base, remote_fingerprint: "SHA256:old" });
+	clear_log();
+	r = call_action("remote_forget", "POST", {});
+	t.check("ctrl/remote_forget", r.json != null && r.json.ok == true &&
+		u.get("remote_fingerprint") == "" && u.commits() == 1 &&
+		calls() == "remote|forget|",
+		sprintf("body=%J writes=%J calls=%J", r.body, u.writes, calls()));
+
+	let fp = "SHA256:";
+	for (let i = 0; i < 43; i++)
+		fp += "A";
+	clear_log();
+	r = call_action("remote_trust", "POST", { "fingerprint": "SHA256:short" });
+	t.check("ctrl/remote_trust_bad_fp", r.json != null &&
+		r.json.error == "invalid fingerprint" && calls() == "",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	answer("remote", "{\"ok\":true,\"fingerprint\":\"" + fp + "\"}\n");
+	u.clear_log();
+	r = call_action("remote_trust", "POST", { "fingerprint": fp });
+	t.check("ctrl/remote_trust_ok", r.json != null && r.json.ok == true &&
+		u.get("remote_fingerprint") == fp && u.commits() == 1 &&
+		calls() == "remote|trust|" + fp + "|",
+		sprintf("body=%J stored=%J calls=%J", r.body, u.get("remote_fingerprint"), calls()));
+	unanswer("remote");
+
+	// Log and job slices.
+	fs.writefile(base + "/fcc/logs/test.log", "one\ntwo\n");
+	r = call_action("log", "GET", { "name": "test.log", "lines": "5" });
+	t.check("ctrl/log_reads_tail", r.json != null && r.json.name == "test.log" &&
+		join(",", r.json.lines) == "one,two,", sprintf("body=%J", r.body));
+	clear_log();
+	r = call_action("log", "GET", { "name": "../x" });
+	t.check("ctrl/log_bad_name", r.json != null && r.json.error == "invalid log name" &&
+		calls() == "", sprintf("body=%J", r.body));
+
+	fs.writefile(base + "/fcc/logs/fcc-runtime.log",
+		"old\n===== fcc job start 2020-01-01T00:00:00Z: x =====\ncurrent\nlast\n");
+	r = call_action("job", "GET", { "lock": "install", "log": "fcc-runtime.log", "lines": "10" });
+	t.check("ctrl/job_current_run", r.json != null && r.json.lock == "install" &&
+		r.json.log == "fcc-runtime.log" && join(",", r.json.lines) == "current,last",
+		sprintf("body=%J", r.body));
+	clear_log();
+	r = call_action("job", "GET", { "lock": "Bad Name" });
+	t.check("ctrl/job_bad_lock", r.json != null && r.json.error == "invalid lock name" &&
+		calls() == "", sprintf("body=%J", r.body));
+
+	// Agents: local list, LAN status lifting, malformed and failed answers.
+	u = use_uci({ install_path: base });
+	clear_log();
+	answer("agent", "{\"claude\":{\"name\":\"Claude Code\",\"installed\":true}}\n");
+	r = call_action("agents", "GET", {});
+	t.check("ctrl/agents_local", r.json != null && r.json.ok == true &&
+		r.json.target == "local" && r.json.agents.claude.installed == true &&
+		calls() == "agent|list|", sprintf("body=%J calls=%J", r.body, calls()));
+	unanswer("agent");
+
+	u = use_uci({ install_path: base, control_target: "lan", remote_host: "192.168.5.3" });
+	clear_log();
+	answer("remote", "{\"ok\":true,\"host\":\"192.168.5.3\",\"agents\":{\"claude\":{\"name\":\"Claude Code\"}},\"status\":{\"server\":{\"running\":true},\"agents\":{\"claude\":{\"ignored\":true}}}}\n");
+	r = call_action("agents", "GET", {});
+	t.check("ctrl/agents_lan", r.json != null && r.json.ok == true &&
+		r.json.target == "lan" && r.json.host == "192.168.5.3" &&
+		r.json.server.running == true && r.json.agents.claude.name == "Claude Code" &&
+		r.json.status == null,
+		sprintf("body=%J", r.body));
+	t.eq("ctrl/agents_lan_argv", calls(), "remote|agents|");
+	clear_log();
+	answer("remote", "{\"ok\":true,\"host\":\"192.168.5.3\",\"status\":{\"server\":{\"running\":false},\"agents\":{\"codex\":{\"name\":\"Codex\"}}}}\n");
+	r = call_action("agents", "GET", { "state": "1" });
+	t.check("ctrl/agents_lan_state", r.json != null && r.json.ok == true &&
+		r.json.agents.codex.name == "Codex" && r.json.server.running == false &&
+		calls() == "remote|agents|state|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	answer("remote", "hello\n");
+	r = call_action("agents", "GET", {});
+	t.check("ctrl/agents_unreadable", r.json != null && r.json.ok == false &&
+		r.json.target == "lan" && r.json.reason == "unreadable" && r.json.error == "hello",
+		sprintf("body=%J", r.body));
+	clear_log();
+	answer("remote", "{\"ok\":false,\"reason\":\"no-host-key\",\"error\":\"untrusted\"}\n");
+	r = call_action("agents", "GET", {});
+	t.check("ctrl/agents_reason", r.json != null && r.json.ok == false &&
+		r.json.reason == "no-host-key" && r.json.error == "untrusted",
+		sprintf("body=%J", r.body));
+
+	u = use_uci({ install_path: base });
+	clear_log();
+	answer("agent", "{\"ok\":true,\"versions\":{\"claude\":\"1.0\"}}\n");
+	r = call_action("agent_versions", "POST", {});
+	t.check("ctrl/agent_versions_local", r.json != null && r.json.ok == true &&
+		calls() == "agent|versions|--refresh|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	unanswer("agent");
+	u = use_uci({ install_path: base, control_target: "lan", remote_host: "192.168.5.3" });
+	clear_log();
+	answer("remote", "{\"ok\":true,\"agents\":{\"claude\":{\"version\":\"1\"}}}\n");
+	r = call_action("agent_versions", "POST", {});
+	t.check("ctrl/agent_versions_lan", r.json != null && r.json.ok == true &&
+		r.json.target == "lan" && calls() == "remote|agents|--refresh|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	unanswer("remote");
+
+	// Console target descriptions and console answers.
+	u = use_uci({
+		install_path: base, control_target: "local",
+		remote_host: "192.168.5.3", remote_user: "fcc",
+		remote_workdir_enabled: "1", remote_workdir: "/home/arthur/project"
+	});
+	clear_log();
+	answer("agent", "{\"claude\":{\"name\":\"Claude Code\",\"installed\":true}}\n");
+	r = call_action("console", "GET", {});
+	t.check("ctrl/console_local", r.json != null && r.json.ok == true &&
+		r.json.target == "local" && r.json.fcc_root == base + "/fcc" &&
+		r.json.agents.claude.installed == true &&
+		calls() == "agent|list|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	unanswer("agent");
+
+	u.store.control_target = "lan";
+	clear_log();
+	answer("remote", "{\"ok\":true,\"host\":\"192.168.5.3\",\"status\":{\"server\":{\"running\":true},\"agents\":{\"claude\":{\"name\":\"Claude Code\",\"installed\":true}}}}\n");
+	r = call_action("console", "GET", {});
+	t.check("ctrl/console_lan", r.json != null && r.json.ok == true &&
+		r.json.target == "lan" && r.json.host == "192.168.5.3" &&
+		r.json.user == "fcc" && r.json.workdir_enabled == true &&
+		r.json.workdir == "/home/arthur/project" &&
+		r.json.running == true && r.json.agents.claude.installed == true &&
+		r.json.status == null && calls() == "remote|console|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	answer("remote", "{\"ok\":false,\"reason\":\"no-host-key\",\"error\":\"the remote host key has not been trusted\"}\n");
+	r = call_action("console", "GET", {});
+	t.check("ctrl/console_refused", r.json != null && r.json.ok == false &&
+		r.json.reason == "no-host-key" &&
+		r.json.error == "the remote host key has not been trusted" &&
+		r.json.host == "192.168.5.3" && r.json.user == "fcc" &&
+		r.json.workdir_enabled == true && r.json.workdir == "/home/arthur/project",
+		sprintf("body=%J", r.body));
+	clear_log();
+	answer("remote", "hello\n");
+	r = call_action("console", "GET", {});
+	t.check("ctrl/console_unreadable", r.json != null && r.json.ok == false &&
+		r.json.reason == "unreadable" && r.json.error == "hello" &&
+		r.json.host == "192.168.5.3",
+		sprintf("body=%J", r.body));
+	unanswer("remote");
+
+	clear_log();
+	r = call_action("console_target", "GET", {});
+	t.check("ctrl/console_target", r.json != null && r.json.target == "lan" &&
+		r.json.host == "192.168.5.3" && r.json.user == "fcc" &&
+		r.json.workdir_enabled == true &&
+		r.json.workdir == "/home/arthur/project" &&
+		r.json.fcc_root == base + "/fcc" && calls() == "",
+		sprintf("body=%J calls=%J", r.body, calls()));
+
+
+	// Sessions: argv shaping, capture/output splitting, validation.
+	u = use_uci({ install_path: base });
+	clear_log();
+	answer("session", "{\"ok\":true}\n");
+	r = call_action("sessions", "GET", {});
+	t.check("ctrl/sessions_relay", r.json != null && r.json.ok == true &&
+		calls() == "session|list|", sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	r = call_action("session_create", "POST",
+		{ agent: "claude", cols: "80", rows: "24" });
+	t.check("ctrl/session_create_plain", r.json != null && r.json.ok == true &&
+		calls() == "session|create|claude|80|24|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	r = call_action("session_create", "POST",
+		{ agent: "claude", cols: "bad", rows: "bad" });
+	t.eq("ctrl/session_create_defaults", calls(), "session|create|claude|80|24|");
+	clear_log();
+	r = call_action("session_create", "POST", {},
+		{ SERVER_ADDR: "192.168.10.157" });
+	t.check("ctrl/session_create_unknown", r.json != null &&
+		r.json.error == "unknown agent" && calls() == "",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	r = call_action("session_create", "POST",
+		{ agent: "dsh", cols: "80", rows: "24", host: "192.168.12.1" },
+		{ SERVER_ADDR: "192.168.10.157" });
+	t.eq("ctrl/session_create_dsh_server_addr", calls(),
+		"session|create|dsh|80|24|192.168.10.157|");
+	clear_log();
+	r = call_action("session_create", "POST",
+		{ agent: "dsh", cols: "80", rows: "24", host: "192.168.12.1" },
+		{ SERVER_ADDR: "127.0.0.1" });
+	t.eq("ctrl/session_create_dsh_proxy_hint", calls(),
+		"session|create|dsh|80|24|192.168.12.1|");
+	clear_log();
+	r = call_action("session_create", "POST",
+		{ agent: "dsh", cols: "80", rows: "24", host: "openwrt.lan" },
+		{ SERVER_ADDR: "127.0.0.1" });
+	t.eq("ctrl/session_create_dsh_name_hint", calls(),
+		"session|create|dsh|80|24|");
+	clear_log();
+	r = call_action("session_create", "POST",
+		{ agent: "claude", cols: "80", rows: "24" },
+		{ SERVER_ADDR: "192.168.10.157" });
+	t.eq("ctrl/session_create_claude_no_hint", calls(),
+		"session|create|claude|80|24|");
+	clear_log();
+	answer("session", "{\"ok\":false,\"reason\":\"unreachable\",\"error\":\"ssh refused\"}\n");
+	fail_marker("session", true);
+	r = call_action("session_create", "POST",
+		{ agent: "claude", cols: "80", rows: "24" });
+	t.check("ctrl/session_create_refusal", r.json != null &&
+		r.json.ok == false && r.json.reason == "unreachable",
+		sprintf("body=%J", r.body));
+	t.eq("ctrl/session_create_refusal_argv", calls(),
+		"session|create|claude|80|24|");
+	fail_marker("session", false);
+
+	// output: header JSON plus base64 body; invalid names and failures.
+	clear_log();
+	answer("session", "{\"name\":\"fcc-claude-001\",\"offset\":12,\"alive\":true,\"eof\":false}\nline1" + chr(27) + "[31m\n");
+	r = call_action("session_output", "GET",
+		{ name: "fcc-claude-001", offset: "12", wait: "5" });
+	let out_body = "line1" + chr(27) + "[31m\n";
+	t.check("ctrl/session_output_split",
+		r.json != null && r.json.offset == 12 && r.json.alive == true &&
+		r.json.data == codec.base64_encode(out_body) &&
+		calls() == "session|output|fcc-claude-001|12|5|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	r = call_action("session_output", "GET", { name: "bad name" });
+	t.check("ctrl/session_output_bad_name", r.json != null &&
+		r.json.error == "invalid session" && calls() == "",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	answer("session", "{\"offset\":0}\n");
+	fail_marker("session", true);
+	r = call_action("session_output", "GET", { name: "fcc-claude-001" });
+	t.check("ctrl/session_output_failed", r.json != null &&
+		r.json.error == "session not found",
+		sprintf("body=%J", r.body));
+	fail_marker("session", false);
+	clear_log();
+	answer("session", "no-newline");
+	r = call_action("session_output", "GET", { name: "fcc-claude-001" });
+	t.check("ctrl/session_output_malformed", r.json != null &&
+		r.json.error == "malformed session output",
+		sprintf("body=%J", r.body));
+
+	// capture: forces the session name and base64s the body.
+	clear_log();
+	answer("session", "{\"offset\":42,\"alive\":true}\nhello capture\n");
+	r = call_action("session_capture", "GET", { name: "fcc-claude-001" });
+	t.check("ctrl/session_capture_split",
+		r.json != null && r.json.name == "fcc-claude-001" &&
+		r.json.offset == 42 &&
+		r.json.data == codec.base64_encode("hello capture\n") &&
+		calls() == "session|capture|fcc-claude-001|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	answer("session", "header-without-newline");
+	r = call_action("session_capture", "GET", { name: "fcc-claude-001" });
+	t.check("ctrl/session_capture_malformed", r.json != null &&
+		r.json.error == "malformed session capture",
+		sprintf("body=%J", r.body));
+	clear_log();
+	answer("session", "{\"offset\":0}\n");
+	fail_marker("session", true);
+	r = call_action("session_capture", "GET", { name: "fcc-claude-001" });
+	t.check("ctrl/session_capture_failed", r.json != null &&
+		r.json.error == "session not found",
+		sprintf("body=%J", r.body));
+	fail_marker("session", false);
+
+	// input: base64 decoded to hex words; empty input calls nothing.
+	clear_log();
+	answer("session", "{\"ok\":true}\n");
+	let typed = "ls\n";
+	r = call_action("session_input", "POST",
+		{ name: "fcc-claude-001", data: codec.base64_encode(typed) });
+	t.check("ctrl/session_input_hex", r.json != null && r.json.ok == true &&
+		calls() == "session|input|fcc-claude-001|" + codec.bytes_to_hex(typed) + "|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	r = call_action("session_input", "POST",
+		{ name: "fcc-claude-001", data: "" });
+	t.check("ctrl/session_input_empty", r.json != null && r.json.ok == true &&
+		calls() == "", sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	r = call_action("session_input", "POST",
+		{ name: "fcc-claude-001", data: "!!!" });
+	t.check("ctrl/session_input_bad_b64", r.json != null &&
+		r.json.error == "invalid input encoding" && calls() == "",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	r = call_action("session_input", "POST", { name: "bad", data: "eA==" });
+	t.check("ctrl/session_input_bad_name", r.json != null &&
+		r.json.error == "invalid session" && calls() == "",
+		sprintf("body=%J calls=%J", r.body, calls()));
+
+	// resize, close, cleanup, close-all, close-later.
+	clear_log();
+	r = call_action("session_resize", "POST",
+		{ name: "fcc-claude-001", cols: "100", rows: "30" });
+	t.check("ctrl/session_resize", r.json != null && r.json.ok == true &&
+		calls() == "session|resize|fcc-claude-001|100|30|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	r = call_action("session_resize", "POST",
+		{ name: "fcc-claude-001", cols: "5", rows: "30" });
+	t.check("ctrl/session_resize_bad", r.json != null &&
+		r.json.error == "invalid size" && calls() == "",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	fail_marker("session", true);
+	r = call_action("session_resize", "POST",
+		{ name: "fcc-claude-001", cols: "100", rows: "30" });
+	t.check("ctrl/session_resize_failed", r.json != null &&
+		r.json.error == "could not resize the session",
+		sprintf("body=%J", r.body));
+	fail_marker("session", false);
+
+	clear_log();
+	r = call_action("session_close", "POST", { name: "fcc-claude-001" });
+	t.check("ctrl/session_close_ok", r.json != null && r.json.ok == true &&
+		calls() == "session|close|fcc-claude-001|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	fail_marker("session", true);
+	r = call_action("session_close", "POST", { name: "fcc-claude-001" });
+	t.check("ctrl/session_close_failed", r.json != null && r.json.ok == false,
+		sprintf("body=%J", r.body));
+	fail_marker("session", false);
+	clear_log();
+	answer("session", "{\"ok\":true}\n");
+	r = call_action("session_close_all", "POST", {});
+	t.check("ctrl/session_close_all", r.json != null && r.json.ok == true &&
+		calls() == "session|close-all|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	r = call_action("session_cleanup", "POST", {});
+	t.check("ctrl/session_cleanup", r.json != null && r.json.ok == true &&
+		calls() == "session|cleanup|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	r = call_action("session_close_later", "POST", { name: "fcc-claude-001" });
+	t.check("ctrl/session_close_later_default", r.json != null &&
+		r.json.ok == true && calls() == "session|close-later|fcc-claude-001|8|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	r = call_action("session_close_later", "POST",
+		{ name: "fcc-claude-001", grace: "120" });
+	t.eq("ctrl/session_close_later_grace", calls(),
+		"session|close-later|fcc-claude-001|120|");
+	clear_log();
+	fail_marker("session", true);
+	r = call_action("session_close_later", "POST", { name: "fcc-claude-001" });
+	t.check("ctrl/session_close_later_failed", r.json != null &&
+		r.json.error == "session not found", sprintf("body=%J", r.body));
+	fail_marker("session", false);
+	unanswer("session");
+
+	// remote_set: reset rules, host-change forget, field-change tunnel-stop.
+	u = use_uci({
+		install_path: base,
+		remote_host: "192.168.5.3",
+		remote_user: "root",
+		remote_ssh_port: "22",
+		remote_admin_port: "8082"
+	});
+	clear_log();
+	r = call_action("remote_set", "POST", {
+		host: "192.168.5.3", user: "root", ssh_port: "22",
+		admin_port: "8082", platform: "openwrt", service: "OpenWrt",
+		workdir_enabled: "1", workdir: "  /home/arthur/claude  "
+	});
+	t.check("ctrl/remote_set_workdir_service_reset",
+		r.json != null && r.json.ok == true && r.json.changed == false &&
+		r.json.trust_reset == false && r.json.service_reset == true &&
+		r.json.workdir_reset == false && u.commits() == 1 &&
+		u.get("remote_service") == "fcc" &&
+		u.get("remote_workdir") == "/home/arthur/claude" &&
+		u.get("remote_workdir_enabled") == "1" && calls() == "",
+		sprintf("body=%J calls=%J", r.body, calls()));
+
+	clear_log();
+	u.clear_log();
+	r = call_action("remote_set", "POST", {
+		host: "192.168.5.4", user: "root", ssh_port: "22",
+		admin_port: "8082", platform: "linux", service: "MyService",
+		workdir_enabled: "0", workdir: "/home/arthur/claude"
+	});
+	t.check("ctrl/remote_set_host_changed",
+		r.json != null && r.json.ok == true && r.json.changed == true &&
+		r.json.trust_reset == true && r.json.service_reset == false &&
+		u.get("remote_host") == "192.168.5.4" &&
+		u.get("remote_fingerprint") == "" &&
+		calls() == "remote|forget|",
+		sprintf("body=%J writes=%J calls=%J", r.body, u.writes, calls()));
+
+	clear_log();
+	u.clear_log();
+	r = call_action("remote_set", "POST", {
+		host: "192.168.5.4", user: "fcc", ssh_port: "22",
+		admin_port: "8082", platform: "linux", service: "MyService",
+		workdir_enabled: "0", workdir: "/home/arthur/claude"
+	});
+	t.check("ctrl/remote_set_user_changed",
+		r.json != null && r.json.ok == true && r.json.changed == true &&
+		r.json.trust_reset == false &&
+		calls() == "remote|tunnel-stop|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+
+	clear_log();
+	u.clear_log();
+	r = call_action("remote_set", "POST", {
+		host: "192.168.5.4", user: "fcc", ssh_port: "22",
+		admin_port: "8082", platform: "linux", service: "MyService",
+		workdir_enabled: "1", workdir: "/home/../etc"
+	});
+	t.check("ctrl/remote_set_bad_workdir",
+		r.json != null && r.json.error == "invalid working directory" &&
+		length(u.writes) == 0 && u.commits() == 0 && calls() == "",
+		sprintf("body=%J writes=%J calls=%J", r.body, u.writes, calls()));
+	clear_log();
+	r = call_action("remote_set", "POST", {
+		host: "192.168.5.4", user: "fcc", ssh_port: "22",
+		admin_port: "8082", platform: "linux", service: "MyService",
+		workdir_enabled: "1", workdir: ""
+	});
+	t.check("ctrl/remote_set_empty_workdir",
+		r.json != null && r.json.error == "a working directory is required" &&
+		calls() == "", sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	u.clear_log();
+	r = call_action("remote_set", "POST", {
+		host: "192.168.5.4", user: "fcc", ssh_port: "22",
+		admin_port: "8082", platform: "linux", service: "MyService",
+		workdir_enabled: "0", workdir: "relative/path"
+	});
+	t.check("ctrl/remote_set_reset_workdir",
+		r.json != null && r.json.ok == true && r.json.workdir_reset == true &&
+		u.get("remote_workdir") == "" && u.get("remote_workdir_enabled") == "0",
+		sprintf("body=%J stored=%J", r.body, u.get("remote_workdir")));
+
+	// Runtime lifecycle jobs: argv, marker-before-fork, lock-before-spawn.
+	let wait_for = (path, needle, tries) => {
+		for (let i = 0; i < tries; i++) {
+			if (index(file_text(path), needle) >= 0)
+				return true;
+			exec.run_argv("/bin/sleep", [ "0.05" ]);
+		}
+		return false;
+	};
+	let remove_file = (path) => {
+		try { fs.unlink(path); }
+		catch (e) {}
+	};
+	u = use_uci({ install_path: base });
+	let runtime_log = base + "/fcc/logs/fcc-runtime.log";
+	let update_log = base + "/fcc/logs/fcc-update.log";
+	remove_file(runtime_log);
+	clear_log();
+	answer("service", "{\"ok\":true,\"firewall\":\"unchanged\"}\n");
+	r = call_action("install_runtime", "POST", {});
+	t.check("ctrl/install_runtime_started",
+		r.json != null && r.json.ok == true && r.json.started == true &&
+		r.json.lock == "install" && r.json.log == "fcc-runtime.log" &&
+		(type(r.json.pid) == "int" || type(r.json.pid) == "double"),
+		sprintf("body=%J", r.body));
+	t.check("ctrl/install_runtime_log_written",
+		wait_for(runtime_log, "install-done", 40),
+		sprintf("log=%J", file_text(runtime_log)));
+	let rlog = file_text(runtime_log);
+	t.check("ctrl/install_runtime_marker_before_fork",
+		index(rlog, "===== fcc job start ") >= 0 &&
+		index(rlog, "marker=yes") >= 0 &&
+		index(rlog, "===== fcc job start ") < index(rlog, "install-done"),
+		sprintf("log=%J", rlog));
+	t.eq("ctrl/install_runtime_argv", calls(),
+		"install|runtime|--all-agents|");
+	r = call_action("job", "GET",
+		{ lock: "install", log: "fcc-runtime.log", lines: "100" });
+	t.check("ctrl/job_after_install", r.json != null &&
+		index(join("\n", r.json.lines), "marker=yes") >= 0 &&
+		index(join("\n", r.json.lines), "install-done") >= 0 &&
+		index(join("\n", r.json.lines), "===== fcc job start ") < 0,
+		sprintf("body=%J", r.body));
+
+	remove_file(runtime_log);
+	clear_log();
+	r = call_action("install_runtime", "POST", { agent: "codex" });
+	t.check("ctrl/install_runtime_agent_started",
+		r.json != null && r.json.ok == true,
+		sprintf("body=%J", r.body));
+	wait_for(runtime_log, "install-done", 40);
+	t.eq("ctrl/install_runtime_agent_argv", calls(),
+		"install|runtime|--agents|codex|");
+	clear_log();
+	answer("remote", "{\"ok\":true}\n");
+	r = call_action("install_runtime", "POST", { agent: "bogus" });
+	t.check("ctrl/install_runtime_unknown",
+		r.json != null && r.json.error == "unknown agent" && calls() == "",
+		sprintf("body=%J calls=%J", r.body, calls()));
+
+	remove_file(runtime_log);
+	clear_log();
+	r = call_action("reinstall_runtime", "POST", {});
+	t.check("ctrl/reinstall_runtime_started",
+		r.json != null && r.json.ok == true, sprintf("body=%J", r.body));
+	wait_for(runtime_log, "install-done", 40);
+	t.eq("ctrl/reinstall_runtime_argv", calls(), "install|reinstall|");
+	remove_file(runtime_log);
+	clear_log();
+	r = call_action("uninstall_runtime", "POST", { purge: "1" });
+	t.check("ctrl/uninstall_runtime_started",
+		r.json != null && r.json.ok == true, sprintf("body=%J", r.body));
+	wait_for(runtime_log, "install-done", 40);
+	t.eq("ctrl/uninstall_runtime_argv", calls(),
+		"install|uninstall|--purge|");
+
+	remove_file(update_log);
+	clear_log();
+	r = call_action("update_runtime", "POST", {});
+	t.check("ctrl/update_runtime_started",
+		r.json != null && r.json.ok == true && r.json.lock == "update" &&
+		r.json.log == "fcc-update.log", sprintf("body=%J", r.body));
+	t.check("ctrl/update_runtime_log_written",
+		wait_for(update_log, "update-done", 40),
+		sprintf("log=%J", file_text(update_log)));
+	t.eq("ctrl/update_runtime_argv", calls(), "update|runtime|");
+
+	let lockpath = jobs.lock_path("install");
+	if (!paths.file_exists(lockpath)) {
+		exec.run_argv("/bin/mkdir", [ "-p", lockpath ]);
+		remove_file(runtime_log);
+		clear_log();
+		r = call_action("install_runtime", "POST", {});
+		t.check("ctrl/install_runtime_locked",
+			r.json != null &&
+			r.json.error == "another install/update is already running" &&
+			calls() == "",
+			sprintf("body=%J calls=%J", r.body, calls()));
+		exec.run_argv("/bin/rm", [ "-rf", lockpath ]);
+	}
+	else {
+		t.check("ctrl/install_runtime_locked", true, "lock already present; skipped fixture");
+	}
+
+	let empty_lib = tmp + "/empty";
+	exec.run_argv("/bin/mkdir", [ "-p", empty_lib ]);
+	paths.set_libexec(empty_lib);
+	clear_log();
+	r = call_action("install_runtime", "POST", {});
+	t.check("ctrl/install_runtime_missing_script",
+		r.json != null && r.json.error == "backend script not found: install",
+		sprintf("body=%J", r.body));
+	paths.set_libexec(libexec);
+
+	// Server policy: only server.sh, never init.d/remote/session directly.
+	u = use_uci({ install_path: base, control_target: "lan" });
+	clear_log();
+	answer("server", "{\"ok\":true,\"op\":\"start\",\"remote_stopped\":true}\n");
+	r = call_action("server", "POST", { op: "start" });
+	t.check("ctrl/server_start_switches_local",
+		r.json != null && r.json.ok == true && r.json.remote_stopped == true &&
+		u.get("control_target") == "local" && u.commits() == 1 &&
+		calls() == "server|start|",
+		sprintf("body=%J target=%J calls=%J",
+			r.body, u.get("control_target"), calls()));
+	clear_log();
+	u.clear_log();
+	r = call_action("server", "POST", { op: "stop" });
+	t.check("ctrl/server_stop_delegates",
+		r.json != null && r.json.ok == true && u.commits() == 0 &&
+		u.get("control_target") == "local" && calls() == "server|stop|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	r = call_action("server", "POST", { op: "bogus" });
+	t.check("ctrl/server_bad_op", r.json != null &&
+		r.json.error == "invalid operation" && calls() == "",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	answer("server", "<html>nope</html>\n");
+	r = call_action("server", "POST", { op: "stop" });
+	t.check("ctrl/server_non_json", r.state.status_code == 400 &&
+		r.json != null &&
+		index(r.json.error,
+			"the backend script server.sh answered with something that is not JSON") >= 0,
+		sprintf("body=%J", r.body));
+	unanswer("server");
+
+	u = use_uci({ install_path: base, control_target: "lan" });
+	clear_log();
+	answer("server", "{\"ok\":true,\"mode\":\"local\",\"remote_stopped\":true}\n");
+	r = call_action("remote_mode", "POST", { mode: "local" });
+	t.check("ctrl/remote_mode_local",
+		r.json != null && r.json.ok == true && r.json.mode == "local" &&
+		r.json.remote_stopped == true &&
+		u.get("control_target") == "local" && u.commits() == 1 &&
+		calls() == "server|remote-mode|local|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	u.clear_log();
+	answer("server", "{\"ok\":true,\"mode\":\"lan\",\"local_stopped\":true}\n");
+	r = call_action("remote_mode", "POST", { mode: "lan" });
+	t.check("ctrl/remote_mode_lan",
+		r.json != null && r.json.ok == true && r.json.mode == "lan" &&
+		r.json.local_stopped == true &&
+		u.get("control_target") == "lan" && u.commits() == 1 &&
+		calls() == "server|remote-mode|lan|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	u.clear_log();
+	r = call_action("remote_mode", "POST", { mode: "elsewhere" });
+	t.check("ctrl/remote_mode_bad", r.json != null &&
+		r.json.error == "invalid control target" &&
+		length(u.writes) == 0 && u.commits() == 0 && calls() == "",
+		sprintf("body=%J writes=%J calls=%J", r.body, u.writes, calls()));
+
+	clear_log();
+	answer("server", "{\"ok\":true,\"op\":\"start\"}\n");
+	r = call_action("remote_control", "POST", { op: "start" });
+	t.check("ctrl/remote_control_start",
+		r.json != null && r.json.ok == true &&
+		calls() == "server|remote-control|start|",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	clear_log();
+	r = call_action("remote_control", "POST", { op: "bogus" });
+	t.check("ctrl/remote_control_bad_op", r.json != null &&
+		r.json.error == "invalid operation" && calls() == "",
+		sprintf("body=%J calls=%J", r.body, calls()));
+	unanswer("server");
+	paths.set_libexec(empty_lib);
+	clear_log();
+	r = call_action("remote_control", "POST", { op: "stop" });
+	t.check("ctrl/remote_control_missing_script",
+		r.json != null && r.json.error == "backend script not found: server",
+		sprintf("body=%J", r.body));
+	paths.set_libexec(libexec);
+
+	// Page rendering: cookies, scope and the popout session gate.
+	let events = [];
+	let included = [];
+	let pf = fake_http("GET", { session: "fcc-claude-001" }, { HTTPS: null });
+	pf.state.cookies.sysauth_http = "0123456789abcdef";
+	pf.state.events = events;
+	http = pf.http;
+	dispatcher = {
+		lang: "zh_cn",
+		build_url: function(a, b, c, d) {
+			return "/cgi-bin/luci/" + join("/", [ a, b, c, d ]);
+		}
+	};
+	include = function(name, scope) {
+		push(events, "include");
+		push(included, { name: name, scope: scope });
+		return true;
+	};
+	let page_ok = ctrl.action_page("popout");
+	t.eq("ctrl/page_popout_ok", page_ok, true);
+	t.eq("ctrl/page_popout_include", length(included), 1);
+	if (length(included) > 0) {
+		t.eq("ctrl/page_popout_template", included[0].name, "fcc/popout");
+		t.eq("ctrl/page_popout_session", included[0].scope.session, "fcc-claude-001");
+		t.eq("ctrl/page_popout_api", included[0].scope.fcc_api,
+			"/cgi-bin/luci/admin/services/fcc/api");
+		t.eq("ctrl/page_popout_term", included[0].scope.fcc_term, "/cgi-bin/fcc-term");
+		t.eq("ctrl/page_popout_popout", included[0].scope.fcc_popout,
+			"/cgi-bin/luci/admin/services/fcc/popout");
+		t.eq("ctrl/page_popout_admin", included[0].scope.fcc_admin,
+			"/cgi-bin/luci/admin/services/fcc/adminproxy");
+		t.eq("ctrl/page_popout_lang", included[0].scope.lang, "zh_cn");
+		t.eq("ctrl/page_popout_asset", included[0].scope.v, paths.asset_version());
+	}
+	t.eq("ctrl/page_popout_order", join(",", events), "header,include");
+	t.eq("ctrl/page_popout_cookie_count", length(pf.state.headers), 1);
+	if (length(pf.state.headers) > 0) {
+		t.eq("ctrl/page_popout_cookie", pf.state.headers[0],
+			"Set-Cookie: fcc_term=0123456789abcdef; path=/cgi-bin/fcc-term; HttpOnly; SameSite=strict");
+	}
+
+	events = [];
+	included = [];
+	pf = fake_http("GET", {}, { HTTPS: "on" });
+	pf.state.cookies.sysauth_https = "fedcba0987654321";
+	pf.state.events = events;
+	http = pf.http;
+	page_ok = ctrl.action_page("console");
+	t.eq("ctrl/page_console_ok", page_ok, true);
+	t.eq("ctrl/page_console_order", join(",", events), "header,include");
+	if (length(included) > 0) {
+		t.eq("ctrl/page_console_template", included[0].name, "fcc/console");
+		t.eq("ctrl/page_console_session", included[0].scope.session, "");
+	}
+	else {
+		t.check("ctrl/page_console_included", false, "include not called");
+	}
+	if (length(pf.state.headers) > 0) {
+		t.eq("ctrl/page_console_secure_cookie", pf.state.headers[0],
+			"Set-Cookie: fcc_term=fedcba0987654321; path=/cgi-bin/fcc-term; HttpOnly; SameSite=strict; secure");
+	}
+	else {
+		t.check("ctrl/page_console_secure_cookie", false, "no cookie header");
+	}
+
+	events = [];
+	included = [];
+	pf = fake_http("GET", {}, {});
+	pf.state.cookies.sysauth_http = "not-hex!";
+	pf.state.events = events;
+	http = pf.http;
+	page_ok = ctrl.action_page("console");
+	t.check("ctrl/page_no_bad_cookie",
+		page_ok == true && length(pf.state.headers) == 0 &&
+		length(included) == 1 && join(",", events) == "include",
+		sprintf("headers=%J events=%J", pf.state.headers, events));
+
+	events = [];
+	included = [];
+	pf = fake_http("GET", { session: "bad" }, {});
+	pf.state.cookies.sysauth_http = "0123456789abcdef";
+	pf.state.events = events;
+	http = pf.http;
+	page_ok = ctrl.action_page("popout");
+	t.check("ctrl/page_popout_bad_session",
+		page_ok == false && pf.state.status_code == 400 &&
+		pf.state.body == "unknown session\n" &&
+		pf.state.content_type == "text/plain" &&
+		length(pf.state.headers) == 0 && length(included) == 0 &&
+		length(events) == 0,
+		sprintf("status=%J body=%J events=%J",
+			pf.state.status_code, pf.state.body, events));
+
+	http = null;
+	dispatcher = null;
+	include = null;
+	paths.reset_uci_cursor();
+	paths.reset_libexec();
+	exec.run_argv("/bin/rm", [ "-rf", tmp ]);
 }
 
 let failed = t.finish();

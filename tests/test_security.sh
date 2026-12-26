@@ -17,7 +17,8 @@ TESTS_NAME="security"
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 . "$(dirname -- "$0")/lib.sh"
 
-CTRL="$ROOT/luasrc/controller/fcc.lua"
+CTRL="$ROOT/ucode/controller/fcc.uc"
+MENU="$ROOT/root/usr/share/luci/menu.d/luci-app-fcc.json"
 ACL="$ROOT/root/usr/share/rpcd/acl.d/luci-app-fcc.json"
 
 # Everything that would be published. DESIGN_SPEC.md and CLAUDE.md are excluded
@@ -25,7 +26,7 @@ ACL="$ROOT/root/usr/share/rpcd/acl.d/luci-app-fcc.json"
 # part of the package, and the push explicitly leaves them out (which
 # test_local_notes_are_ignored below enforces).
 shipped_files() {
-	find "$ROOT/root" "$ROOT/htdocs" "$ROOT/luasrc" "$ROOT/po" \
+	find "$ROOT/root" "$ROOT/htdocs" "$ROOT/luasrc" "$ROOT/ucode" "$ROOT/po" \
 	     "$ROOT/scripts" "$ROOT/tests" "$ROOT/.github" -type f 2>/dev/null
 	printf '%s\n' "$ROOT/Makefile" "$ROOT/VERSION" "$ROOT/LICENSE" "$ROOT/.gitignore"
 	# Both READMEs. README.md is the Chinese default, README.en.md the English
@@ -35,10 +36,23 @@ shipped_files() {
 	done
 }
 
-# The body of one controller function. The optional `local` matters: the guard
-# helpers are declared `local function ...`.
+# The body of one controller function, from its declaration to the closing
+# brace at column zero.
 action_body() {
-	awk "/^(local )?function $1\(\)\$/,/^end\$/" "$CTRL"
+	awk -v fn="$1" '
+		index($0, "function " fn "(") == 1 { inside = 1 }
+		inside { print }
+		inside && $0 == "};" { exit }
+	' "$CTRL"
+}
+
+# One route block from the ucode menu definition.
+menu_route() {
+	awk -v key="\t\"$1\": {" '
+		index($0, key) == 1 { inside = 1 }
+		inside { print }
+		inside && /^\t\},?$/ { exit }
+	' "$MENU"
 }
 
 # Actions that change state. Each must refuse a GET, so that a browser prefetch,
@@ -166,8 +180,8 @@ test_init_forces_host_over_upstream_default() {
 test_bind_is_validated_in_both_layers() {
 	# The UI and the init script both reject a non-literal bind, so a hostname
 	# that resolves to a WAN address cannot be typed in.
-	assert_contains "$(cat "$ROOT/luasrc/fcc/util.lua")" "function valid_bind" \
-		"the Lua layer validates the bind address"
+	assert_contains "$(cat "$ROOT/ucode/fcc/validate.uc")" "export function valid_bind" \
+		"the ucode layer validates the bind address"
 	assert_contains "$(cat "$ROOT/root/etc/init.d/fcc")" "valid_bind()" \
 		"the init layer validates the bind address"
 }
@@ -180,7 +194,7 @@ test_mutating_actions_require_post() {
 	_ts_bad=""
 	for _ts_a in $(mutating_actions); do
 		case "$(action_body "$_ts_a")" in
-			*"require_post()"*) : ;;
+			*"require_post(http)"*) : ;;
 			*) _ts_bad="$_ts_bad $_ts_a" ;;
 		esac
 	done
@@ -198,40 +212,40 @@ test_every_action_is_declared() {
 	# that appears in neither list still fails.
 	_ts_declared="$(grep -o '^function act_[a-z_]*' "$CTRL" | sed 's/^function //' | LC_ALL=C sort)"
 	_ts_routed="$({
-		sed -n '/^\tlocal actions = {/,/^\t}/p' "$CTRL" | grep -o 'act_[a-z_]*'
-		grep -o 'call("act_[a-z_]*")' "$CTRL" | sed 's/^call("//; s/")$//'
+		sed -n '/^let ACTIONS = {/,/^};$/p' "$CTRL" | grep -o 'act_[a-z_]*'
+		grep -o 'return act_[a-z_]*' "$CTRL" | sed 's/^return //'
 	} | LC_ALL=C sort -u)"
 	assert_eq "$_ts_routed" "$_ts_declared" "every act_* function is routed and every route has a function"
 }
 
 test_the_proxy_route_is_a_leaf() {
-	# The proxy is not an API action, so it is routed by hand — and a hand-written
-	# entry needs the two things the actions loop sets for it: leaf = true, so the
-	# dispatcher treats it as a terminal endpoint, and no title, so the menu does
-	# not list it. Without the title being absent the page would appear as a menu
-	# entry named "adminproxy".
-	_ts_route="$(grep -n 'adminproxy' "$CTRL")"
-	assert_contains "$_ts_route" 'call("act_admin_proxy")' "the proxy route calls the proxy action"
-	assert_contains "$(action_body act_admin_proxy)" 'proxy.serve()' \
-		"and the action serves the proxy"
-	assert_contains "$(action_body act_admin_proxy)" 'pcall(require, "luci.fcc.adminproxy")' \
-		"loading the proxy module is guarded, so a missing file is a message and not a 500"
-	assert_contains "$_ts_route" '.leaf = true' "the route is a leaf"
-	assert_not_contains "$_ts_route" 'adminproxy"), _(' \
+	# Until the proxy itself is ported in Phase 4, this route calls the remaining
+	# Lua module directly. A hand-written entry needs the two things the actions
+	# loop sets for it: a terminal route, so the dispatcher does not treat it as
+	# a parent, and no title, so the menu does not list it. Without the title
+	# absent the page would appear as a menu entry named "adminproxy".
+	_ts_route="$(menu_route admin/services/fcc/adminproxy)"
+	assert_contains "$_ts_route" '"type": "call"' "the proxy route uses the Lua bridge"
+	assert_contains "$_ts_route" '"module": "luci.fcc.adminproxy"' \
+		"the proxy route loads the remaining Lua proxy module"
+	assert_contains "$_ts_route" '"function": "serve"' "the proxy route calls serve"
+	assert_contains "$_ts_route" '"firstchild_ineligible": true' "the route is a leaf"
+	assert_not_contains "$_ts_route" '"title"' \
 		"and it has no title, so it is not a menu entry"
+	assert_file "$ROOT/luasrc/fcc/adminproxy.lua"
 }
 
 test_require_post_rejects_non_post() {
 	# The guard pair. is_post() does the comparison and must fail closed: a
 	# missing REQUEST_METHOD has to read as GET, not as "allow".
-	_ts_is="$(action_body is_post)"
-	assert_contains "$_ts_is" 'http.getenv("REQUEST_METHOD")' "is_post reads the request method"
-	assert_contains "$_ts_is" 'or "GET"' "a missing request method is treated as GET"
-	assert_contains "$_ts_is" '"POST"' "is_post compares against POST"
-
-	_ts_req="$(action_body require_post)"
-	assert_contains "$_ts_req" "is_post()" "require_post delegates to is_post"
-	assert_contains "$_ts_req" "return false" "require_post returns false when the method is wrong"
+	_ts_api="$(cat "$ROOT/ucode/fcc/api.uc")"
+	assert_contains "$_ts_api" 'http.getenv("REQUEST_METHOD")' "is_post reads the request method"
+	assert_contains "$_ts_api" 'method = "GET"' "a missing request method is treated as GET"
+	assert_contains "$_ts_api" 'return method == "POST"' "is_post compares against POST"
+	assert_contains "$_ts_api" "if (is_post(http))" "require_post delegates to is_post"
+	assert_contains "$_ts_api" 'fail(http, "this action requires POST")' \
+		"require_post fails with the old error message"
+	assert_contains "$_ts_api" "return false" "require_post returns false when the method is wrong"
 }
 
 # ---------------------------------------------------------------------------
@@ -283,8 +297,8 @@ test_install_path_is_validated_before_use() {
 	# dangerous input in the package.
 	assert_contains "$(cat "$ROOT/root/usr/libexec/fcc/common.sh")" "fcc_canon_base" \
 		"the shell canonicalises the install path"
-	assert_contains "$(cat "$ROOT/luasrc/fcc/util.lua")" "function valid_install_path" \
-		"the Lua layer validates the install path"
+	assert_contains "$(cat "$ROOT/ucode/fcc/validate.uc")" "export function valid_install_path" \
+		"the ucode layer validates the install path"
 }
 
 # ---------------------------------------------------------------------------
@@ -356,14 +370,22 @@ test_no_persistent_daemon() {
 
 test_no_shell_interpolation_of_user_input() {
 	# Section 30: nothing user-supplied is concatenated into a shell command.
-	# In Lua that means every argv word goes through shell_quote().
+	# In ucode every argv word goes through shquote(); the transitional Lua
+	# helpers keep using shell_quote() until they are removed.
 	_ts_bad=""
-	for _ts_f in "$ROOT"/luasrc/fcc/*.lua "$CTRL" "$ROOT/root/www/cgi-bin/fcc-term"; do
-		grep -nE 'os\.execute' "$_ts_f" >/dev/null 2>&1 && _ts_bad="$_ts_bad $(basename "$_ts_f"):os.execute"
+	for _ts_f in "$ROOT"/ucode/fcc/*.uc "$CTRL" "$ROOT/root/www/cgi-bin/fcc-term"; do
+		[ "$(basename "$_ts_f")" = "exec.uc" ] && continue
+		grep -nE 'os\.execute|fs\.popen' "$_ts_f" >/dev/null 2>&1 \
+			&& _ts_bad="$_ts_bad $(basename "$_ts_f"):shell"
 	done
-	assert_eq "" "$(printf '%s' "$_ts_bad" | sed 's/^ //')" "no os.execute anywhere"
+	assert_eq "" "$(printf '%s' "$_ts_bad" | sed 's/^ //')" "no ad-hoc shell execution anywhere"
+	_ts_exec="$(cat "$ROOT/ucode/fcc/exec.uc")"
+	assert_contains "$_ts_exec" "let parts = [ shquote(cmd) ];" \
+		"exec_start quotes the command word"
+	assert_contains "$_ts_exec" "push(parts, shquote(a));" \
+		"and quotes every argument word"
 	assert_contains "$(cat "$ROOT/luasrc/fcc/util.lua")" "local parts = { shell_quote(cmd) }" \
-		"exec_argv quotes every word it passes"
+		"the transitional Lua helper quotes every word it passes"
 }
 
 test_fast_transport_guards() {
@@ -398,15 +420,15 @@ test_fast_transport_guards() {
 		"it reads the republished session cookie"
 	assert_contains "$_ts_src" 'sid:match("[^0-9A-Fa-f]")' \
 		"and refuses a session id that is not plain hex"
-	for _ts_v in "$ROOT/luasrc/view/fcc/console.htm" "$ROOT/luasrc/view/fcc/popout.htm"; do
-		_ts_vs="$(cat "$_ts_v")"
-		assert_contains "$_ts_vs" 'HttpOnly; SameSite=strict' \
-			"$(basename "$_ts_v") republishes the cookie HttpOnly and SameSite=strict"
-		assert_contains "$_ts_vs" '"Set-Cookie", "fcc_term="' \
-			"$(basename "$_ts_v") scopes the copy as fcc_term"
-		assert_contains "$_ts_vs" 'path=" .. _term' \
-			"and limits it to the fast endpoint's own path"
-	done
+	_ts_ctrl="$(cat "$CTRL")"
+	assert_contains "$_ts_ctrl" 'if (page == "console" || page == "popout")' \
+		"the controller republishes the cookie for both fast pages"
+	assert_contains "$_ts_ctrl" 'HttpOnly; SameSite=strict' \
+		"the republished cookie is HttpOnly and SameSite=strict"
+	assert_contains "$_ts_ctrl" '"Set-Cookie", "fcc_term=" + sid' \
+		"and scopes the copy as fcc_term"
+	assert_contains "$_ts_ctrl" '"; path=" + term' \
+		"and limits it to the fast endpoint's own path"
 }
 
 tests_main

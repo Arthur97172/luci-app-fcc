@@ -10,6 +10,8 @@ import * as uci from 'uci';
 import * as exec from 'fcc.exec';
 import * as validate from 'fcc.validate';
 
+let state = require('fcc.paths_state');
+
 function env_or(name, fallback) {
 	let v = getenv(name);
 	return (v != null && v != "") ? v : fallback;
@@ -80,6 +82,14 @@ export function runtime_conf(key, fallback) {
 };
 
 export const LIBEXEC = env_or("FCC_LIBEXEC", "/usr/libexec/fcc");
+// state lives in fcc.paths_state so every module instance sees the same values.
+export function set_libexec(dir) {
+	state.libexec_override = dir;
+};
+
+export function reset_libexec() {
+	state.libexec_override = null;
+};
 export const AGENTS_CONF = runtime_conf("FCC_AGENTS_CONF", "/usr/share/luci-app-fcc/agents.conf");
 export const VERSION_FILE = runtime_conf("FCC_VERSION_FILE", "/usr/share/luci-app-fcc/VERSION");
 export const DEFAULT_BASE = runtime_conf("FCC_DEFAULT_BASE", "/opt");
@@ -154,20 +164,32 @@ export function luci_version() {
 	return v;
 };
 
-let cached_cursor = null;
+export function set_uci_cursor(c) {
+	state.cursor_override_set = true;
+	state.cursor_override = c;
+	state.cursor_cached = c;
+};
+
+export function reset_uci_cursor() {
+	state.cursor_override_set = false;
+	state.cursor_override = null;
+	state.cursor_cached = null;
+};
 
 export function uci_cursor() {
-	if (cached_cursor != null)
-		return cached_cursor;
+	if (state.cursor_override_set)
+		return state.cursor_override;
+	if (state.cursor_cached != null)
+		return state.cursor_cached;
 	try {
 		let c = uci.cursor();
 		if (c != null)
-			cached_cursor = c;
+			state.cursor_cached = c;
 	}
 	catch (e) {
 		return null;
 	}
-	return cached_cursor;
+	return state.cursor_cached;
 };
 
 function cursor_get(c, cfg, sec, opt) {
@@ -219,7 +241,8 @@ export function backup_dir() {
 export function script(name) {
 	if (type(name) != "string" || !match(name, /^[a-z]+$/))
 		return null;
-	return LIBEXEC + "/" + name + ".sh";
+	let ov = state.libexec_override;
+	return (ov != null ? ov : LIBEXEC) + "/" + name + ".sh";
 };
 
 export function server_binary() {

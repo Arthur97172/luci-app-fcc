@@ -396,6 +396,27 @@
 		});
 	}
 
+	/* The agent dropdown is built from the registry API rather than rendered
+	 * into the template: the controller no longer imports the Lua agent module,
+	 * so the registry stays behind the same `agents` endpoint the Basic
+	 * Information page uses. The static option is "All agents"; options are added
+	 * once, preserving any selection the browser restored. */
+	function loadAgentPicker(picker) {
+		if (!picker) { return Promise.resolve(); }
+		return FCC.api('agents', {}, { method: 'GET' }).then(function (d) {
+			var agents = (d && d.agents) || {};
+			var selected = picker.value;
+			Object.keys(agents).forEach(function (id) {
+				var a = agents[id] || {};
+				var opt = document.createElement('option');
+				opt.value = id;
+				opt.textContent = a.name || id;
+				picker.appendChild(opt);
+			});
+			if (selected) { picker.value = selected; }
+		}).catch(function () { /* leave the static option in place */ });
+	}
+
 	function init() {
 		var agentPicker = FCC.$('#fcc-runtime-agent');
 
@@ -487,6 +508,7 @@
 			if (box) { box.innerHTML = ''; }
 		});
 
+		loadAgentPicker(agentPicker);
 		refreshAll().catch(function (err) {
 			FCC.notice(FCC.$('#fcc-runtime-status'), 'fail', err.message);
 		}).then(function () {

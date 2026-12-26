@@ -14,6 +14,7 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 
 MAKEFILE="$ROOT/Makefile"
 WORKFLOW="$ROOT/.github/workflows/build.yml"
+MENU="$ROOT/root/usr/share/luci/menu.d/luci-app-fcc.json"
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -42,10 +43,24 @@ manifest_sources() {
 	install_block | grep -o '\./[^ 	]*' | sed 's#^\./##' | LC_ALL=C sort -u
 }
 
+# One top-level entry of a LuCI menu.d file.
+menu_entry() { # menu_entry <key>
+	awk -v key="\t\"$1\": {" '
+		index($0, key) == 1 { inside = 1 }
+		inside { print }
+		inside && /^\t\},?$/ { exit }
+	' "$MENU"
+}
+
 # Every file in the tree that the package is expected to ship.
 tree_files() {
-	find "$ROOT/root" "$ROOT/htdocs" "$ROOT/luasrc" -type f 2>/dev/null \
-		| sed "s#^$ROOT/##" | LC_ALL=C sort
+	# luasrc/controller and luasrc/view are left over from the Lua build and
+	# are no longer installed; they are removed once the migration finishes.
+	find "$ROOT/root" "$ROOT/htdocs" "$ROOT/ucode" "$ROOT/luasrc" -type f 2>/dev/null \
+		| sed "s#^$ROOT/##" \
+		| grep -v '^luasrc/controller/' \
+		| grep -v '^luasrc/view/' \
+		| LC_ALL=C sort
 }
 
 # ---------------------------------------------------------------------------
@@ -81,17 +96,24 @@ test_manifest_has_no_duplicates() {
 	assert_eq "$_ts_u" "$_ts_n" "no source is installed twice"
 }
 
-test_lua_install_paths_match_the_module_names() {
-	# luasrc/ maps onto /usr/lib/lua/luci/, so luasrc/fcc/util.lua must land at
-	# /usr/lib/lua/luci/fcc/util.lua. Any other destination makes require()
-	# fail at runtime, which no build-time check would catch.
+test_ucode_install_paths_match_the_module_names() {
+	# ucode/fcc/*.uc must land at /usr/share/ucode/fcc/*.uc so import("fcc.<name>")
+	# resolves on the router; the LuCI controller and templates have their own
+	# fixed paths under /usr/share/ucode/luci/.
 	_ts_bad=""
-	for _ts_f in "$ROOT"/luasrc/fcc/*.lua; do
-		_ts_rel="luasrc/fcc/$(basename "$_ts_f")"
-		grep -q "\./$_ts_rel \$(1)/usr/lib/lua/luci/fcc/$(basename "$_ts_f")" "$MAKEFILE" \
-			|| _ts_bad="$_ts_bad $(_ts_rel)"
+	for _ts_f in "$ROOT"/ucode/fcc/*.uc; do
+		_ts_rel="ucode/fcc/$(basename "$_ts_f")"
+		grep -q "\./$_ts_rel \$(1)/usr/share/ucode/fcc/$(basename "$_ts_f")" "$MAKEFILE" \
+			|| _ts_bad="$_ts_bad $_ts_rel"
 	done
-	assert_eq "" "$(printf '%s' "$_ts_bad" | sed 's/^ //')" "luasrc/fcc/*.lua installs to luci/fcc/"
+	grep -q '\./ucode/controller/fcc.uc \$(1)/usr/share/ucode/luci/controller/fcc.uc' "$MAKEFILE" \
+		|| _ts_bad="$_ts_bad ucode/controller/fcc.uc"
+	for _ts_f in "$ROOT"/ucode/template/fcc/*.ut; do
+		_ts_rel="ucode/template/fcc/$(basename "$_ts_f")"
+		grep -q "\./$_ts_rel \$(1)/usr/share/ucode/luci/template/fcc/$(basename "$_ts_f")" "$MAKEFILE" \
+			|| _ts_bad="$_ts_bad $_ts_rel"
+	done
+	assert_eq "" "$(printf '%s' "$_ts_bad" | sed 's/^ //')" "ucode modules, controller and templates install to their require paths"
 }
 
 # ---------------------------------------------------------------------------
@@ -359,7 +381,7 @@ test_the_translation_package_depends_on_the_app() {
 # ---------------------------------------------------------------------------
 
 test_the_install_page_has_no_agent_table() {
-	_ts_view="$ROOT/luasrc/view/fcc/install.htm"
+	_ts_view="$ROOT/ucode/template/fcc/install.ut"
 	_ts_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-install.js"
 
 	assert_not_contains "$(cat "$_ts_view")" 'fcc-agent-table' "the view has no agent table"
@@ -407,9 +429,9 @@ test_the_install_page_has_no_agent_table() {
 # ---------------------------------------------------------------------------
 
 test_the_install_page_installs_every_agent() {
-	_ts_view="$ROOT/luasrc/view/fcc/install.htm"
+	_ts_view="$ROOT/ucode/template/fcc/install.ut"
 	_ts_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-install.js"
-	_ts_ctrl="$ROOT/luasrc/controller/fcc.lua"
+	_ts_ctrl="$ROOT/ucode/controller/fcc.uc"
 
 	# One button starts both jobs, and it is the only way the page starts an
 	# install — the dropdown beside it chooses between one agent and all of
@@ -438,7 +460,7 @@ test_the_install_page_installs_every_agent() {
 	# says nothing — not a branch that has to keep working.
 	assert_contains "$(cat "$_ts_ctrl")" '"install", "runtime", "--all-agents"' \
 		"the install action asks for the whole registry by flag"
-	assert_contains "$(cat "$_ts_ctrl")" 'local argv = { "install", "runtime", "--all-agents" }' \
+	assert_contains "$(cat "$_ts_ctrl")" 'let argv = [ "install", "runtime", "--all-agents" ];' \
 		"and that is the argv an install starts from"
 
 	# Reinstall is the remove-then-install verb, which install.sh implements.
@@ -462,9 +484,9 @@ test_the_install_page_installs_every_agent() {
 # ---------------------------------------------------------------------------
 
 test_one_install_button_does_both_jobs() {
-	_ts_view="$ROOT/luasrc/view/fcc/install.htm"
+	_ts_view="$ROOT/ucode/template/fcc/install.ut"
 	_ts_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-install.js"
-	_ts_ctrl="$ROOT/luasrc/controller/fcc.lua"
+	_ts_ctrl="$ROOT/ucode/controller/fcc.uc"
 	_ts_install="$ROOT/root/usr/libexec/fcc/install.sh"
 
 	assert_contains "$(cat "$_ts_view")" 'id="fcc-runtime-install"' \
@@ -511,10 +533,10 @@ test_one_install_button_does_both_jobs() {
 # ---------------------------------------------------------------------------
 
 test_the_purge_button_is_named_plainly() {
-	_ts_view="$ROOT/luasrc/view/fcc/install.htm"
+	_ts_view="$ROOT/ucode/template/fcc/install.ut"
 	_ts_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-install.js"
 
-	assert_contains "$(cat "$_ts_view")" '<%:Uninstall completely%>' \
+	assert_contains "$(cat "$_ts_view")" '{{ _("Uninstall completely") }}' \
 		"the destructive button is called Uninstall completely"
 	assert_not_contains "$(cat "$_ts_view")" 'Uninstall and remove all data' \
 		"and the old label is gone"
@@ -535,15 +557,15 @@ test_the_purge_button_is_named_plainly() {
 # ---------------------------------------------------------------------------
 
 test_the_config_page_sets_the_backup_path() {
-	_ts_view="$ROOT/luasrc/view/fcc/config.htm"
+	_ts_view="$ROOT/ucode/template/fcc/config.ut"
 	_ts_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-config.js"
-	_ts_ctrl="$ROOT/luasrc/controller/fcc.lua"
+	_ts_ctrl="$ROOT/ucode/controller/fcc.uc"
 	_ts_fc="$ROOT/root/etc/config/fcc"
 	_ts_seed="$ROOT/root/etc/uci-defaults/99-fcc"
 
 	assert_contains "$(cat "$_ts_view")" 'id="fcc-backup-path"' \
 		"the Configuration page has a Backup path field"
-	assert_contains "$(cat "$_ts_view")" '<%:Backup path%>' \
+	assert_contains "$(cat "$_ts_view")" '{{ _("Backup path") }}' \
 		"and it is labelled by a translatable string"
 
 	# Above Bind address, as the settings area is ordered: the two paths sit
@@ -563,9 +585,12 @@ test_the_config_page_sets_the_backup_path() {
 	assert_contains "$(cat "$_ts_js")" "backup_path: FCC.\$('#fcc-backup-path').value" \
 		"and saves it with the rest of the settings"
 
-	assert_contains "$(cat "$_ts_ctrl")" "paths.backup_dir()" \
-		"the controller reports the effective backup path"
-	assert_contains "$(cat "$_ts_ctrl")" "util.valid_backup_path" \
+	_ts_cfg="$ROOT/ucode/fcc/config.uc"
+	assert_contains "$(cat "$_ts_cfg")" "paths.backup_dir()" \
+		"the config reader reports the effective backup path"
+	assert_contains "$(cat "$_ts_ctrl")" "config.read(c)" \
+		"through the controller's config_get action"
+	assert_contains "$(cat "$_ts_ctrl")" "validate.valid_backup_path" \
 		"and validates it before storing it"
 
 	assert_contains "$(cat "$_ts_fc")" "option backup_path '/tmp/fcc'" \
@@ -584,7 +609,7 @@ test_the_config_page_sets_the_backup_path() {
 # ---------------------------------------------------------------------------
 
 test_the_console_toolbar_is_ordered_and_has_no_cleanup_button() {
-	_ts_view="$ROOT/luasrc/view/fcc/console.htm"
+	_ts_view="$ROOT/ucode/template/fcc/console.ut"
 	_ts_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-terminal.js"
 
 	assert_not_contains "$(cat "$_ts_view")" 'fcc-term-cleanup' \
@@ -627,15 +652,15 @@ test_the_console_follows_the_configured_side() {
 	# that make that visible: the label the dropdown carries, the per-tab badge
 	# that says where an *existing* session runs, and the backend routes the
 	# page reads the setting from.
-	_view="$ROOT/luasrc/view/fcc/console.htm"
+	_view="$ROOT/ucode/template/fcc/console.ut"
 	_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-terminal.js"
 	_css="$ROOT/htdocs/luci-static/resources/fcc/fcc.css"
-	_ctrl="$ROOT/luasrc/controller/fcc.lua"
+	_ctrl="$ROOT/ucode/controller/fcc.uc"
 	_sess="$ROOT/root/usr/libexec/fcc/session.sh"
 
 	assert_contains "$(cat "$_view")" 'id="fcc-agent-label"' \
 		"the agent dropdown has a label the script can rewrite"
-	assert_contains "$(cat "$_view")" '<%:Agent [This router]%>' \
+	assert_contains "$(cat "$_view")" '{{ _("Agent [This router]") }}' \
 		"whose static text is the default, this router"
 	assert_not_contains "$(cat "$_view")" 'running a coding agent on this router' \
 		"the page description no longer claims the agent runs here"
@@ -660,9 +685,9 @@ test_the_console_follows_the_configured_side() {
 	assert_contains "$(cat "$_css")" '.fcc-term-tab .fcc-badge' \
 		"the tab badge has a size of its own"
 
-	assert_contains "$(cat "$_ctrl")" 'console = "act_console"' \
+	assert_contains "$(cat "$_ctrl")" 'console: act_console,' \
 		"the console route is registered"
-	assert_contains "$(cat "$_ctrl")" 'console_target = "act_console_target"' \
+	assert_contains "$(cat "$_ctrl")" 'console_target: act_console_target,' \
 		"and so is the target poll"
 
 	# One place decides. The pane is built from UCI, not from anything the
@@ -682,15 +707,18 @@ test_the_console_offers_the_integrations_page_when_antigravity_cannot_start() {
 	# "Agent exited unexpectedly" — and upstream's own sentence points at
 	# 127.0.0.1:8082, which no other machine can open. The refusal now carries a
 	# reason code, and the page offers the link beside it.
-	_view="$ROOT/luasrc/view/fcc/console.htm"
+	_view="$ROOT/ucode/template/fcc/console.ut"
 	_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-terminal.js"
 	_sess="$ROOT/root/usr/libexec/fcc/session.sh"
 	_common="$ROOT/root/usr/libexec/fcc/common.sh"
+	_ctrl="$ROOT/ucode/controller/fcc.uc"
 	_po="$ROOT/po/zh_Hans/fcc.po"
 
 	assert_contains "$(cat "$_view")" 'var FCC_ADMIN' \
 		"the console page publishes the admin proxy's base"
-	assert_contains "$(cat "$_view")" 'admin/services/fcc/adminproxy' \
+	assert_contains "$(cat "$_view")" "FCC_ADMIN = '{{ fcc_admin }}'" \
+		"filled from the controller's proxy route"
+	assert_contains "$(cat "$_ctrl")" '"/admin/services/fcc/adminproxy"' \
 		"which is this package's proxy rather than the FCC port"
 
 	assert_contains "$(cat "$_common")" 'fcc_agy_connected()' \
@@ -780,7 +808,7 @@ test_console_output_wait_ticks_faster_than_a_second() {
 }
 
 test_the_runtime_help_is_one_warning() {
-	_ts_view="$ROOT/luasrc/view/fcc/install.htm"
+	_ts_view="$ROOT/ucode/template/fcc/install.ut"
 	_ts_css="$ROOT/htdocs/luci-static/resources/fcc/fcc.css"
 
 	# The five notes that explained each toolbar action are gone — the buttons
@@ -824,11 +852,11 @@ test_the_runtime_help_is_one_warning() {
 }
 
 test_settings_offer_save_and_reset_and_the_runtime_clears_its_record() {
-	_ts_view="$ROOT/luasrc/view/fcc/config.htm"
+	_ts_view="$ROOT/ucode/template/fcc/config.ut"
 	_ts_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-config.js"
-	_ts_install_view="$ROOT/luasrc/view/fcc/install.htm"
+	_ts_install_view="$ROOT/ucode/template/fcc/install.ut"
 	_ts_install_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-install.js"
-	_ts_ctrl="$ROOT/luasrc/controller/fcc.lua"
+	_ts_ctrl="$ROOT/ucode/controller/fcc.uc"
 	_ts_view_text="$(cat "$_ts_view")"
 	_ts_js_text="$(cat "$_ts_js")"
 	_ts_install_view_text="$(cat "$_ts_install_view")"
@@ -849,9 +877,9 @@ test_settings_offer_save_and_reset_and_the_runtime_clears_its_record() {
 	_ts_after_save_only="$(printf '%s\n' "$_ts_actions" | sed -n '/id="fcc-save-only"/,$p')"
 	assert_contains "$_ts_after_save_only" 'id="fcc-reset"' \
 		"and Reset changes follows Save settings"
-	assert_contains "$_ts_actions" '<%:Save settings%>' \
+	assert_contains "$_ts_actions" '{{ _("Save settings") }}' \
 		"the save-only button names what it saves"
-	assert_contains "$_ts_actions" '<%:Reset changes%>' \
+	assert_contains "$_ts_actions" '{{ _("Reset changes") }}' \
 		"the reset button names what it discards"
 
 	# The runtime toolbar's clear comes after Uninstall completely, where the
@@ -859,7 +887,7 @@ test_settings_offer_save_and_reset_and_the_runtime_clears_its_record() {
 	_ts_after_purge="$(sed -n '/id="fcc-runtime-purge"/,/<\/div>/p' "$_ts_install_view")"
 	assert_contains "$_ts_after_purge" 'id="fcc-runtime-clear"' \
 		"Clear record follows Uninstall completely"
-	assert_contains "$_ts_install_view_text" '<%:Clear record%>' \
+	assert_contains "$_ts_install_view_text" '{{ _("Clear record") }}' \
 		"and is the one button that clears both records"
 	assert_contains "$_ts_install_view_text" 'id="fcc-runtime-status"' \
 		"the runtime section has its own place to answer a click"
@@ -873,11 +901,11 @@ test_settings_offer_save_and_reset_and_the_runtime_clears_its_record() {
 		"Save settings does not"
 	assert_contains "$_ts_js_text" "apply: apply ? '1' : '0'" \
 		"the choice travels to the backend as a flag"
-	assert_contains "$_ts_ctrl_text" 'local apply = (http.formvalue("apply") ~= "0")' \
+	assert_contains "$_ts_ctrl_text" 'let apply = (http.formvalue("apply") != "0");' \
 		"and the backend reads it, defaulting to apply"
-	assert_contains "$_ts_ctrl_text" '"applied":' \
+	assert_contains "$_ts_ctrl_text" 'applied: apply,' \
 		"the reply says whether it was applied"
-	assert_contains "$_ts_ctrl_text" 'if apply then' \
+	assert_contains "$_ts_ctrl_text" 'if (apply) {' \
 		"restart and firewall work only run on the apply path"
 
 	# Reset reloads from UCI rather than a copy kept in the page, so it shows
@@ -913,14 +941,17 @@ test_every_page_asset_is_cache_stamped() {
 	# is how r9's Configuration page came up with every setting empty: the r8
 	# fcc-config.js in the browser threw on the deleted Delete backups button
 	# before loadConfig() ran. The stamp makes each upgrade a new URL.
+	_ts_ctrl="$ROOT/ucode/controller/fcc.uc"
+	assert_contains "$(cat "$_ts_ctrl")" 'asset_version()' \
+		"the controller takes the stamp from luci.fcc.paths"
 	local _ts_view
-	for _ts_view in "$ROOT"/luasrc/view/fcc/*.htm; do
-		assert_contains "$(cat "$_ts_view")" 'asset_version()' \
-			"$(basename "$_ts_view") takes the stamp from luci.fcc.paths"
+	for _ts_view in "$ROOT"/ucode/template/fcc/*.ut; do
+		assert_contains "$(cat "$_ts_view")" '?v={{ v }}' \
+			"$(basename "$_ts_view") carries the stamp on its assets"
 	done
 
-	_ts_all="$(grep -rhoE '(src|href)="[^"]*/fcc/[^"]*"' "$ROOT"/luasrc/view/fcc/*.htm | wc -l)"
-	_ts_stamped="$(grep -rhoE '(src|href)="[^"]*/fcc/[^"]*\?v=<%=v%>"' "$ROOT"/luasrc/view/fcc/*.htm | wc -l)"
+	_ts_all="$(grep -rhoE '(src|href)="[^"]*/fcc/[^"]*"' "$ROOT"/ucode/template/fcc/*.ut | wc -l)"
+	_ts_stamped="$(grep -rhoF '?v={{ v }}' "$ROOT"/ucode/template/fcc/*.ut | wc -l)"
 	assert_ok "the views reference the package's assets" test "$_ts_all" -ge 15
 	assert_eq "$_ts_stamped" "$_ts_all" \
 		"every fcc asset a page requests carries the install stamp"
@@ -939,9 +970,9 @@ test_every_page_asset_is_cache_stamped() {
 # ---------------------------------------------------------------------------
 
 test_the_install_page_no_longer_offers_to_delete_the_backups() {
-	_ts_view="$ROOT/luasrc/view/fcc/install.htm"
+	_ts_view="$ROOT/ucode/template/fcc/install.ut"
 	_ts_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-install.js"
-	_ts_ctrl="$ROOT/luasrc/controller/fcc.lua"
+	_ts_ctrl="$ROOT/ucode/controller/fcc.uc"
 	_ts_install="$ROOT/root/usr/libexec/fcc/install.sh"
 
 	assert_not_contains "$(cat "$_ts_view")" 'fcc-runtime-cleanbackups' \
@@ -977,9 +1008,9 @@ test_the_install_page_no_longer_offers_to_delete_the_backups() {
 # ---------------------------------------------------------------------------
 
 test_the_install_page_can_install_one_agent() {
-	_ts_view="$ROOT/luasrc/view/fcc/install.htm"
+	_ts_view="$ROOT/ucode/template/fcc/install.ut"
 	_ts_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-install.js"
-	_ts_ctrl="$ROOT/luasrc/controller/fcc.lua"
+	_ts_ctrl="$ROOT/ucode/controller/fcc.uc"
 
 	# The control exists, and it is a <select> with a value — not a set of tick
 	# boxes, which is what makes this a different thing from what was removed.
@@ -1001,13 +1032,18 @@ test_the_install_page_can_install_one_agent() {
 
 	# Its options come from the registry, which is the single source of truth
 	# (section 12) — an agent added to agents.conf appears here with no change to
-	# this page, and there is no second list to keep in step.
-	assert_contains "$(cat "$_ts_view")" 'require("luci.fcc.agents").load()' \
+	# this page, and there is no second list to keep in step. The template ships
+	# only the default option; the browser fills the rest from the agents API.
+	assert_contains "$(cat "$_ts_js")" "loadAgentPicker(picker)" \
 		"the options are read from the registry rather than written on the page"
+	assert_contains "$(cat "$_ts_js")" "FCC.api('agents', {}, { method: 'GET' })" \
+		"through the agents API that reads agents.conf"
+	assert_not_contains "$(sed -n '/id="fcc-runtime-agent"/,/<\/select>/p' "$_ts_view")" \
+		'<option value="claude"' "the page does not hardcode the registry"
 
 	# The default option is every agent, so a click that ignores the dropdown
 	# installs what the page installed before the dropdown existed.
-	assert_contains "$(cat "$_ts_view")" '<option value=""><%:All agents%></option>' \
+	assert_contains "$(cat "$_ts_view")" '<option value="">{{ _("All agents") }}</option>' \
 		"the first option is every agent, so the default install is unchanged"
 
 	# The script sends the value, and only the value. A chosen agent goes to the
@@ -1023,7 +1059,7 @@ test_the_install_page_can_install_one_agent() {
 	# because it is checked against it.
 	assert_contains "$(cat "$_ts_ctrl")" '"install", "runtime", "--agents", id' \
 		"the controller passes the chosen agent to the backend by flag"
-	assert_contains "$(cat "$_ts_ctrl")" 'util.valid_agent(want)' \
+	assert_contains "$(cat "$_ts_ctrl")" 'validate.valid_agent(want)' \
 		"after checking that what arrived is an id at all"
 	assert_contains "$(cat "$_ts_ctrl")" 'agents.exists(id)' \
 		"and that the registry knows it"
@@ -1040,7 +1076,7 @@ test_the_install_page_can_install_one_agent() {
 	# Read from act_doctor's own body rather than from the file: the install
 	# action reads the same form value, so a file-wide assertion would hold even
 	# if the report stopped asking.
-	_ts_doctor="$(awk '/^function act_doctor/,/^end/' "$_ts_ctrl")"
+	_ts_doctor="$(sed -n '/^function act_doctor/,/^};$/p' "$_ts_ctrl")"
 	assert_contains "$_ts_doctor" 'http.formvalue("agent")' \
 		"the report reads the selection the page sends"
 	assert_contains "$_ts_doctor" '"--json", "--agents", id' \
@@ -1068,16 +1104,19 @@ test_the_install_page_can_install_one_agent() {
 # ---------------------------------------------------------------------------
 
 test_the_admin_link_goes_through_the_luci_proxy() {
-	_ts_view="$ROOT/luasrc/view/fcc/config.htm"
+	_ts_view="$ROOT/ucode/template/fcc/config.ut"
 	_ts_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-config.js"
 	_ts_css="$ROOT/htdocs/luci-static/resources/fcc/fcc.css"
 
 	# The link is the proxy route, always, with no href to add or remove. The
 	# anchor is spread over three lines, so the check reads the element rather
 	# than the line the id happens to sit on.
-	_ts_link="$(sed -n '/id="fcc-admin-link"/,/<\/a>/p' "$_ts_view")"
-	assert_contains "$_ts_link" 'admin/services/fcc/adminproxy' \
-		"the Admin link points at the LuCI proxy route"
+	_ts_ctrl="$ROOT/ucode/controller/fcc.uc"
+	assert_contains "$(sed -n '/id="fcc-admin-link"/,/id="fcc-server-status"/p' "$_ts_view")" \
+		'href="{{ fcc_admin }}"' \
+		"the Admin link points at the controller's route"
+	assert_contains "$(cat "$_ts_ctrl")" '"/admin/services/fcc/adminproxy"' \
+		"which is the LuCI proxy route"
 
 	# Nothing left that disabled it or explained why it could not work.
 	assert_not_contains "$(cat "$_ts_view")" 'fcc-admin-note' "there is no note element to fill"
@@ -1113,16 +1152,18 @@ test_the_admin_link_goes_through_the_luci_proxy() {
 # ---------------------------------------------------------------------------
 
 test_no_template_tag_is_written_inside_a_comment() {
+	# ucode templates use {# ... #}; a template tag written inside one can end
+	# the comment early (on a #}) and leak the rest of the prose into the page.
 	_ts_comments="$(awk '
 		{
 			s = $0
 			if (!inc) {
-				i = index(s, "<%#")
+				i = index(s, "{#")
 				if (!i) next
-				s = substr(s, i + 3)
+				s = substr(s, i + 2)
 				inc = 1
 			}
-			c = index(s, "%>")
+			c = index(s, "#}")
 			if (c) {
 				print substr(s, 1, c - 1)
 				inc = 0
@@ -1130,12 +1171,14 @@ test_no_template_tag_is_written_inside_a_comment() {
 				print s
 			}
 		}
-	' "$ROOT"/luasrc/view/fcc/*.htm)"
+	' "$ROOT"/ucode/template/fcc/*.ut)"
 
 	assert_ne "" "$_ts_comments" "the views do write comments"
 
-	assert_not_contains "$_ts_comments" '<%' \
-		"no template tag is written inside a <%# … %> comment"
+	assert_not_contains "$_ts_comments" '{{' \
+		"no template output tag is written inside a {# … #} comment"
+	assert_not_contains "$_ts_comments" '{%' \
+		"and no template code tag is written inside one"
 }
 
 # ---------------------------------------------------------------------------
@@ -1218,7 +1261,7 @@ test_a_capture_carries_the_cursor_that_follows_it() {
 	_ts_term="$ROOT/htdocs/luci-static/resources/fcc/fcc-terminal.js"
 	_ts_pop="$ROOT/htdocs/luci-static/resources/fcc/fcc-popout.js"
 	_ts_sess="$ROOT/root/usr/libexec/fcc/session.sh"
-	_ts_lua="$ROOT/luasrc/controller/fcc.lua"
+	_ts_lua="$ROOT/ucode/controller/fcc.uc"
 
 	_ts_cap="$(sed -n '/^cmd_capture()/,/^}/p' "$_ts_sess")"
 	assert_contains "$_ts_cap" '#{cursor_x}' \
@@ -1232,10 +1275,10 @@ test_a_capture_carries_the_cursor_that_follows_it() {
 		"the cursor is asked of tmux in the same command list"
 	assert_contains "$_ts_cap" '\; capture-pane' "as the screen it belongs to"
 
-	_ts_ctl="$(sed -n '/^function act_session_capture/,/^end$/p' "$_ts_lua")"
-	assert_contains "$_ts_ctl" 'out:sub(1, nl - 1)' \
+	_ts_ctl="$(sed -n '/^function act_session_capture/,/^};$/p' "$_ts_lua")"
+	assert_contains "$_ts_ctl" 'substr(out, 0, nl)' \
 		"the controller splits the cursor header from the screen"
-	assert_contains "$_ts_ctl" 'util.base64_encode(out:sub(nl + 1))' \
+	assert_contains "$_ts_ctl" 'codec.base64_encode(substr(out, nl + 1))' \
 		"and encodes the screen only"
 
 	assert_contains "$(cat "$_ts_common")" 'function captureCursor(r)' \
@@ -1657,7 +1700,7 @@ test_the_version_script_composes_the_package_version() {
 # ---------------------------------------------------------------------------
 
 test_the_server_section_switches_between_this_router_and_the_lan() {
-	_ts_view="$ROOT/luasrc/view/fcc/config.htm"
+	_ts_view="$ROOT/ucode/template/fcc/config.ut"
 	_ts_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-config.js"
 	_ts_css="$ROOT/htdocs/luci-static/resources/fcc/fcc.css"
 
@@ -1665,7 +1708,7 @@ test_the_server_section_switches_between_this_router_and_the_lan() {
 		"the switch offers this router"
 	assert_contains "$(cat "$_ts_view")" 'data-mode="lan"' \
 		"and the LAN"
-	assert_contains "$(cat "$_ts_view")" '<%:This router%>' \
+	assert_contains "$(cat "$_ts_view")" '{{ _("This router") }}' \
 		"the local side is named in words rather than as a mode flag"
 	assert_contains "$(cat "$_ts_view")" 'id="fcc-local-controls"' \
 		"the local panel is a block of its own"
@@ -1704,7 +1747,7 @@ test_the_server_section_switches_between_this_router_and_the_lan() {
 	# The button makes the pair and shows the public half; putting it in place
 	# on the other machine is the step after it, said in the panel, so the
 	# label names only what the click does.
-	assert_contains "$(cat "$_ts_view")" '<%:Generate key%>' \
+	assert_contains "$(cat "$_ts_view")" '{{ _("Generate key") }}' \
 		"whose label is the generating alone"
 	assert_contains "$(cat "$_ts_view")" 'id="fcc-remote-pubkey"' "and somewhere to show the key"
 	# Where the key goes differs per platform, so the panel names all three:
@@ -1875,7 +1918,7 @@ test_the_server_section_switches_between_this_router_and_the_lan() {
 	# One FCC Server at a time. The switch, a Start on either side and the boot
 	# path all have to stop the other side, or two instances answer on the same
 	# network — which is what the page used to allow.
-	_ts_ctl="$ROOT/luasrc/controller/fcc.lua"
+	_ts_ctl="$ROOT/ucode/controller/fcc.uc"
 	_ts_init="$ROOT/root/etc/init.d/fcc"
 	assert_contains "$(cat "$_ts_view")" 'Only one FCC Server runs at a time' \
 		"the switch says that only one side runs"
@@ -1883,9 +1926,12 @@ test_the_server_section_switches_between_this_router_and_the_lan() {
 		"the switch is disabled while it is being applied"
 	assert_contains "$(cat "$_ts_js")" 'r.remote_stopped' \
 		"the page reports whether the other side was stopped"
-	assert_contains "$(cat "$_ts_ctl")" 'stop_remote_server' \
-		"the controller stops the LAN server when it moves to this router"
-	assert_contains "$(cat "$_ts_ctl")" 'remote_stopped' \
+	_ts_server="$ROOT/root/usr/libexec/fcc/server.sh"
+	assert_contains "$(cat "$_ts_ctl")" 'server.remote_mode(mode)' \
+		"the controller delegates the side switch to server.sh"
+	assert_contains "$(cat "$_ts_server")" 'fse_stop_remote' \
+		"which stops the LAN server when it moves to this router"
+	assert_contains "$(cat "$_ts_server")" 'remote_stopped' \
 		"and tells the page whether that worked"
 	assert_contains "$(cat "$_ts_init")" 'control_target' \
 		"the init script reads the stored target"
@@ -1931,7 +1977,7 @@ test_the_server_section_switches_between_this_router_and_the_lan() {
 	_ts_keys="$(sed -n '/id="fcc-remote-keygen"/,/id="fcc-remote-key-panel"/p' "$_ts_view")"
 	assert_contains "$_ts_keys" 'id="fcc-remote-keygen"' \
 		"the key row starts with the control that makes a key"
-	assert_contains "$_ts_keys" '<%:One-time authorization%>' \
+	assert_contains "$_ts_keys" '{{ _("One-time authorization") }}' \
 		"under the name it now carries"
 	_ts_helper_line="$(grep -n 'id="fcc-remote-helper"' "$_ts_view" | cut -d: -f1)"
 	_ts_show_line="$(grep -n 'id="fcc-remote-showkey"' "$_ts_view" | cut -d: -f1)"
@@ -1989,7 +2035,7 @@ test_the_server_section_switches_between_this_router_and_the_lan() {
 	# The platform name typed into the service field is a one-word mistake that
 	# made every check ask for /etc/init.d/OpenWrt. It is corrected on write,
 	# on read, and the page says why the field changed.
-	assert_contains "$(cat "$ROOT/luasrc/fcc/util.lua")" 'service_is_a_platform_name' \
+	assert_contains "$(cat "$ROOT/ucode/fcc/validate.uc")" 'service_is_a_platform_name' \
 		"one predicate decides what a platform word is"
 	assert_contains "$(cat "$_ts_ctl")" 'service_reset' \
 		"the save stores the default and reports the correction"
@@ -2054,7 +2100,7 @@ test_the_server_section_switches_between_this_router_and_the_lan() {
 # ---------------------------------------------------------------------------
 
 test_the_lan_panel_can_start_agents_in_a_directory() {
-	_ts_view="$ROOT/luasrc/view/fcc/config.htm"
+	_ts_view="$ROOT/ucode/template/fcc/config.ut"
 	_ts_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-config.js"
 
 	assert_contains "$(cat "$_ts_view")" 'id="fcc-remote-workdir-enable"' \
@@ -2069,13 +2115,13 @@ test_the_lan_panel_can_start_agents_in_a_directory() {
 	# directory to work in rather than as the home itself.
 	assert_contains "$(sed -n '/id="fcc-remote-workdir"/,/^$/p' "$_ts_view")" \
 		'placeholder="/home/username/project"' "with a project-directory example"
-	assert_contains "$(cat "$_ts_view")" '<%:Custom directory%>' \
+	assert_contains "$(cat "$_ts_view")" '{{ _("Custom directory") }}' \
 		"the row is named Custom directory"
 	# The box belongs beside the name, not at the field column's edge: the path
 	# input then lines up with the Username box above it.
 	assert_contains "$(cat "$_ts_view")" 'class="cbi-value-title fcc-workdir-title"' \
 		"the box sits in the title column beside its name"
-	assert_contains "$(cat "$_ts_view")" '<%:Custom directory%><input type="checkbox" id="fcc-remote-workdir-enable"' \
+	assert_contains "$(cat "$_ts_view")" '{{ _("Custom directory") }}<input type="checkbox" id="fcc-remote-workdir-enable"' \
 		"immediately after that name"
 	# New sessions only: an existing pane cannot be moved without ending it,
 	# and the description has to say so rather than let the user find out.
@@ -2123,7 +2169,7 @@ test_the_lan_panel_can_start_agents_in_a_directory() {
 # ---------------------------------------------------------------------------
 
 test_the_server_controls_end_their_row() {
-	_ts_view="$ROOT/luasrc/view/fcc/config.htm"
+	_ts_view="$ROOT/ucode/template/fcc/config.ut"
 	_ts_css="$ROOT/htdocs/luci-static/resources/fcc/fcc.css"
 
 	assert_contains "$(sed -n '/id="fcc-server-state"/,/id="fcc-server-status"/p' "$_ts_view")" \
@@ -2150,9 +2196,9 @@ test_the_server_controls_end_their_row() {
 # ---------------------------------------------------------------------------
 
 test_the_server_controls_come_before_the_settings() {
-	_ts_view="$ROOT/luasrc/view/fcc/config.htm"
-	_ts_server=$(grep -n '<%:FCC Server%>' "$_ts_view" | head -1 | cut -d: -f1)
-	_ts_settings=$(grep -n '<%:Local settings%>' "$_ts_view" | head -1 | cut -d: -f1)
+	_ts_view="$ROOT/ucode/template/fcc/config.ut"
+	_ts_server=$(grep -n '{{ _("FCC Server") }}' "$_ts_view" | head -1 | cut -d: -f1)
+	_ts_settings=$(grep -n '{{ _("Local settings") }}' "$_ts_view" | head -1 | cut -d: -f1)
 
 	assert_ok "the page still names the server section" test -n "$_ts_server"
 	assert_ok "and the settings section" test -n "$_ts_settings"
@@ -2171,14 +2217,14 @@ test_the_server_controls_come_before_the_settings() {
 # ---------------------------------------------------------------------------
 
 test_basic_information_controls_are_manual_and_named() {
-	_ts_info="$ROOT/luasrc/view/fcc/info.htm"
+	_ts_info="$ROOT/ucode/template/fcc/info.ut"
 	_ts_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-info.js"
-	_ts_install_view="$ROOT/luasrc/view/fcc/install.htm"
+	_ts_install_view="$ROOT/ucode/template/fcc/install.ut"
 	_ts_install_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-install.js"
 
-	assert_contains "$(cat "$_ts_install_view")" '<%:Clear check log%>' \
+	assert_contains "$(cat "$_ts_install_view")" '{{ _("Clear check log") }}' \
 		"the diagnostics button is named after the check report, not logs"
-	assert_not_contains "$(cat "$_ts_install_view")" '<%:Clear log%>' \
+	assert_not_contains "$(cat "$_ts_install_view")" '{{ _("Clear log") }}' \
 		"so it cannot be read as the log viewer's control"
 
 	# The log viewer on this page gets its own clear, next to Load.
@@ -2325,19 +2371,19 @@ test_malformed_response_is_translated() {
 }
 
 test_agent_information_is_opt_in_and_named() {
-	_ts_info="$ROOT/luasrc/view/fcc/info.htm"
+	_ts_info="$ROOT/ucode/template/fcc/info.ut"
 	_ts_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-info.js"
 
 	# One button for state and versions, and a second one that puts the
 	# section back to empty.
 	_ts_toolbar="$(sed -n '/id="fcc-info-agent-versions"/,/<\/div>/p' "$_ts_info")"
-	assert_contains "$(cat "$_ts_info")" '<%:Version status%>' \
+	assert_contains "$(cat "$_ts_info")" '{{ _("Version status") }}' \
 		"the agent button names what it shows"
-	assert_not_contains "$(cat "$_ts_info")" '<%:Re-detect versions%>' \
+	assert_not_contains "$(cat "$_ts_info")" '{{ _("Re-detect versions") }}' \
 		"and no longer says re-detect"
 	assert_contains "$_ts_toolbar" 'id="fcc-info-agent-clear"' \
 		"Clear information follows it in the same toolbar"
-	assert_contains "$(cat "$_ts_info")" '<%:Clear information%>' \
+	assert_contains "$(cat "$_ts_info")" '{{ _("Clear information") }}' \
 		"and is named for what it clears"
 	assert_contains "$(cat "$_ts_info")" 'id="fcc-info-agents" hidden' \
 		"the table starts hidden"
@@ -2386,7 +2432,7 @@ test_agent_information_is_opt_in_and_named() {
 # leaving one machine's rows under the other's name.
 # ---------------------------------------------------------------------------
 test_agents_follow_the_server_mode() {
-	_ts_info="$ROOT/luasrc/view/fcc/info.htm"
+	_ts_info="$ROOT/ucode/template/fcc/info.ut"
 	_ts_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-info.js"
 
 	assert_contains "$(cat "$_ts_info")" 'id="fcc-info-agent-source"' \
@@ -2437,18 +2483,18 @@ test_agents_follow_the_server_mode() {
 
 	# The action behind the requests is target-aware in the controller, and
 	# the refusal travels as a code so the page can translate it.
-	_ts_ctrl="$ROOT/luasrc/controller/fcc.lua"
-	_ts_act="$(sed -n '/^function act_agents()/,/^end$/p' "$_ts_ctrl")"
-	_ts_ver="$(sed -n '/^function act_agent_versions()/,/^end$/p' "$_ts_ctrl")"
-	assert_contains "$_ts_act" 'relay_agents({ "agents" })' \
+	_ts_ctrl="$ROOT/ucode/controller/fcc.uc"
+	_ts_act="$(sed -n '/^function act_agents(/,/^};$/p' "$_ts_ctrl")"
+	_ts_ver="$(sed -n '/^function act_agent_versions(/,/^};$/p' "$_ts_ctrl")"
+	assert_contains "$_ts_act" 'relay_agents(http, [ "agents" ])' \
 		"the agent report follows control_target"
-	assert_contains "$_ts_act" 'relay_agents({ "agents", "state" })' \
+	assert_contains "$_ts_act" 'relay_agents(http, [ "agents", "state" ])' \
 		"the clock's read does too, in state-only form"
 	assert_contains "$_ts_act" 'http.formvalue("state") == "1"' \
 		"and is chosen by the request's own flag"
-	assert_contains "$_ts_ver" 'relay_agents({ "agents", "--refresh" })' \
+	assert_contains "$_ts_ver" 'relay_agents(http, [ "agents", "--refresh" ])' \
 		"and so does the version re-detect"
-	assert_contains "$(cat "$_ts_ctrl")" '"reason":"unreadable"' \
+	assert_contains "$(cat "$_ts_ctrl")" 'reason: "unreadable"' \
 		"a malformed answer is a reason code"
 }
 
@@ -2466,7 +2512,7 @@ test_agents_follow_the_server_mode() {
 # ---------------------------------------------------------------------------
 test_the_server_cards_follow_the_agents_mode() {
 	_ts_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-info.js"
-	_ts_ctrl="$ROOT/luasrc/controller/fcc.lua"
+	_ts_ctrl="$ROOT/ucode/controller/fcc.uc"
 	_ts_remote="$ROOT/root/usr/libexec/fcc/remote.sh"
 	_ts_common="$ROOT/root/usr/libexec/fcc/common.sh"
 
@@ -2488,9 +2534,9 @@ test_the_server_cards_follow_the_agents_mode() {
 		"and redraws the section as soon as it arrives"
 
 	assert_contains "$(cat "$_ts_ctrl")" \
-		'type(d.status) == "table" and type(d.status.server) == "table"' \
+		'type(d.status) == "object" && type(d.status.server) == "object"' \
 		"the controller lifts the server object out of the package host's document"
-	assert_contains "$(cat "$_ts_ctrl")" "',\"server\":' .. (srv and" \
+	assert_contains "$(cat "$_ts_ctrl")" 'server: srv' \
 		"and passes it through with the table"
 
 	assert_contains "$(cat "$_ts_common")" 'fcc_json_bool_or_null()' \
@@ -2517,31 +2563,39 @@ test_the_server_cards_follow_the_agents_mode() {
 # ---------------------------------------------------------------------------
 
 test_the_tab_bar_orders_console_settings_monitor_install() {
-	_ts_ctrl="$ROOT/luasrc/controller/fcc.lua"
+	_ts_menu="$MENU"
+	_ts_parent="$(menu_entry "admin/services/fcc")"
 
-	assert_contains "$(cat "$_ts_ctrl")" \
-		'_("FCC Agent"), 60' "the menu entry is named FCC Agent"
-	assert_contains "$(cat "$_ts_ctrl")" \
-		'"fcc", "console"}, template("fcc/console"), _("Web Console"), 10' \
-		"the console is first"
-	assert_contains "$(cat "$_ts_ctrl")" \
-		'"fcc", "config"}, template("fcc/config"), _("Configuration Management"), 20' \
-		"the settings are second"
-	assert_contains "$(cat "$_ts_ctrl")" \
-		'"fcc", "info"}, template("fcc/info"), _("Basic Information"), 30' \
-		"the monitor is third"
-	assert_contains "$(cat "$_ts_ctrl")" \
-		'"fcc", "install"}, template("fcc/install"), _("Install"), 40' \
+	assert_contains "$_ts_parent" '"title": "FCC Agent"' \
+		"the menu entry is named FCC Agent"
+	assert_contains "$_ts_parent" '"order": 60' \
+		"and sits in the services menu at its order"
+	assert_contains "$(menu_entry "admin/services/fcc/console")" '"title": "Web Console"' \
+		"the console is named Web Console"
+	assert_contains "$(menu_entry "admin/services/fcc/console")" '"order": 10' \
+		"and is first"
+	assert_contains "$(menu_entry "admin/services/fcc/config")" \
+		'"title": "Configuration Management"' \
+		"the settings tab is named Configuration Management"
+	assert_contains "$(menu_entry "admin/services/fcc/config")" '"order": 20' \
+		"and is second"
+	assert_contains "$(menu_entry "admin/services/fcc/info")" '"title": "Basic Information"' \
+		"the monitor is named Basic Information"
+	assert_contains "$(menu_entry "admin/services/fcc/info")" '"order": 30' \
+		"and is third"
+	assert_contains "$(menu_entry "admin/services/fcc/install")" '"title": "Install"' \
+		"the install tab is named Install"
+	assert_contains "$(menu_entry "admin/services/fcc/install")" '"order": 40' \
 		"and the install tab is last"
 
-	assert_contains "$(cat "$ROOT/luasrc/view/fcc/config.htm")" \
-		'<%:Local settings%>' "the settings section names this router"
-	assert_contains "$(cat "$ROOT/luasrc/view/fcc/info.htm")" \
-		'<%:Agent versions%>' "and the agent section names what it shows"
+	assert_contains "$(cat "$ROOT/ucode/template/fcc/config.ut")" \
+		'{{ _("Local settings") }}' "the settings section names this router"
+	assert_contains "$(cat "$ROOT/ucode/template/fcc/info.ut")" \
+		'{{ _("Agent versions") }}' "and the agent section names what it shows"
 
 	# The view it names is in the tree and ships.
-	assert_ok "the Install page template exists" test -f "$ROOT/luasrc/view/fcc/install.htm"
-	assert_contains "$(install_block)" './luasrc/view/fcc/install.htm' \
+	assert_ok "the Install page template exists" test -f "$ROOT/ucode/template/fcc/install.ut"
+	assert_contains "$(install_block)" './ucode/template/fcc/install.ut' \
 		"and the manifest installs it"
 	assert_contains "$(install_block)" \
 		'./htdocs/luci-static/resources/fcc/fcc-install.js' \
@@ -2550,16 +2604,16 @@ test_the_tab_bar_orders_console_settings_monitor_install() {
 	# The tab bar label reuses the Install msgid the button already has, so the
 	# catalogue needs no new entry for it — the one entry is translated once, as
 	# 安装部署, which is therefore the Chinese name of both.
-	assert_contains "$(cat "$ROOT/luasrc/view/fcc/install.htm")" '<%:Install%>' \
+	assert_contains "$(cat "$ROOT/ucode/template/fcc/install.ut")" '{{ _("Install") }}' \
 		"the page still names its install button with that msgid"
 
 	# The split is the point: neither half stays behind on the other page.
-	assert_not_contains "$(cat "$ROOT/luasrc/view/fcc/config.htm")" \
+	assert_not_contains "$(cat "$ROOT/ucode/template/fcc/config.ut")" \
 		'id="fcc-runtime-state"' \
 		"the settings page no longer carries the runtime card"
 	assert_not_contains "$(cat "$ROOT/htdocs/luci-static/resources/fcc/fcc-config.js")" \
 		'renderRuntime' "nor does its script"
-	assert_not_contains "$(cat "$ROOT/luasrc/view/fcc/install.htm")" \
+	assert_not_contains "$(cat "$ROOT/ucode/template/fcc/install.ut")" \
 		'id="fcc-install-path"' \
 		"and the install path stays on the settings page that owns it"
 }

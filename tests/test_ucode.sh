@@ -96,21 +96,13 @@ test_contract_fixture_is_valid_json() {
 test_fixture_covers_controller_actions() {
 	f="$ROOT/tests/fixtures/api-contract.json"
 	_missing=""
-	for _a in $(sed -n 's/^[[:space:]]*\([a-z_]*\) = "act_[a-z_]*",.*/\1/p' "$ROOT/luasrc/controller/fcc.lua"); do
+	_n="0"
+	for _a in $(sed -n '/^let ACTIONS = {/,/^};/p' "$ROOT/ucode/controller/fcc.uc" | \
+		sed -n 's/^[[:space:]]*\([a-z_][a-z_]*\): act_[a-z_][a-z_]*,\{0,1\}[[:space:]]*$/\1/p'); do
+		_n=$((_n + 1))
 		if ! grep -q "\"$_a\": {" "$f"; then _missing="$_missing $_a"; fi
 	done
-	# The controller table uses multiple entries per line; fall back to grep.
-	for _a in status status_refresh agents agent_versions sessions session_create \
-		session_output session_input session_resize session_capture session_close \
-		session_cleanup session_close_all session_close_later console \
-		console_target server install_runtime reinstall_runtime uninstall_runtime \
-		job doctor update_check update_runtime config_get config_set log \
-		remote_get remote_set remote_mode remote_keygen remote_trust remote_forget \
-		remote_test remote_control remote_running remote_helper; do
-		if ! grep -q "\"$_a\": {" "$f"; then
-			case " $_missing " in *" $_a "*) : ;; *) _missing="$_missing $_a" ;; esac
-		fi
-	done
+	assert_eq "37" "$_n" "ucode controller declares every API action"
 	assert_eq "" "$(printf '%s' "$_missing" | sed 's/^ //')" \
 		"api-contract.json covers every controller API action"
 }

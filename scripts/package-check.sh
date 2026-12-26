@@ -77,7 +77,11 @@ done
 	|| bad "manifest names missing files:$missing"
 
 unlisted=""
-for f in $(find root htdocs luasrc -type f 2>/dev/null | LC_ALL=C sort); do
+# luasrc/controller and luasrc/view are the legacy Lua controller and views,
+# kept only until they are deleted in the migration's final phase; they are no
+# longer installed. Everything under root, htdocs, ucode and the remaining Lua
+# modules must be accounted for.
+for f in $(find root htdocs ucode luasrc/fcc -type f 2>/dev/null | LC_ALL=C sort); do
 	case " $(printf '%s' "$manifest_sources" | tr '\n' ' ') " in
 		*" $f "*) : ;;
 		*) unlisted="$unlisted $f" ;;
@@ -95,6 +99,21 @@ for f in luasrc/fcc/*.lua; do
 done
 [ -z "$luabad" ] && ok "Lua module destinations mirror the module path" \
 	|| bad "Lua modules installed to the wrong path:$luabad"
+
+# ucode modules and templates likewise have to land where the import/include
+# resolver looks for them.
+ucbad=""
+for f in ucode/fcc/*.uc; do
+	[ -f "$f" ] || continue
+	grep -q "\./$f \$(1)/usr/share/ucode/fcc/$(basename "$f")" Makefile || ucbad="$ucbad $f"
+done
+[ -f ucode/controller/fcc.uc ] && ! grep -q "\./ucode/controller/fcc.uc \$(1)/usr/share/ucode/luci/controller/fcc.uc" Makefile && ucbad="$ucbad ucode/controller/fcc.uc"
+for f in ucode/template/fcc/*.ut; do
+	[ -f "$f" ] || continue
+	grep -q "\./$f \$(1)/usr/share/ucode/luci/template/fcc/$(basename "$f")" Makefile || ucbad="$ucbad $f"
+done
+[ -z "$ucbad" ] && ok "ucode module and template destinations mirror their import paths" \
+	|| bad "ucode files installed to the wrong path:$ucbad"
 
 # ---------------------------------------------------------------------------
 sect "Dependencies"
@@ -182,10 +201,44 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+sect "ucode syntax"
+# ---------------------------------------------------------------------------
+
+ucode_bin=""
+if [ -n "${UCODE:-}" ] && [ -x "$UCODE" ]; then
+	ucode_bin="$UCODE"
+elif command -v ucode >/dev/null 2>&1; then
+	ucode_bin=$(command -v ucode)
+fi
+if [ -z "$ucode_bin" ]; then
+	note "no ucode interpreter available — syntax not checked"
+else
+	ucbad=""
+	for f in ucode/fcc/*.uc ucode/controller/fcc.uc; do
+		[ -f "$f" ] || continue
+		m=$(printf '%s' "$f" | sed 's#^ucode/##; s#\.uc$##; s#/#.#g')
+		case "$f" in
+			ucode/controller/*|ucode/fcc/paths_state.uc)
+				# The dispatcher loads controllers with require(), which
+				# compiles them as plain scripts; import would reject their
+				# top-level return table. paths_state.uc is the shared slot
+				# the loader instances use for test overrides.
+				"$ucode_bin" -L "$ROOT/ucode" -e "let m = require('$m');" >/dev/null 2>&1 \
+					|| ucbad="$ucbad $f" ;;
+			*)
+				"$ucode_bin" -L "$ROOT/ucode" -e "import * as m from '$m';" >/dev/null 2>&1 \
+					|| ucbad="$ucbad $f" ;;
+		esac
+	done
+	[ -z "$ucbad" ] && ok "all ucode modules compile" \
+		|| bad "ucode syntax errors:$ucbad"
+fi
+
+# ---------------------------------------------------------------------------
 sect "JSON"
 # ---------------------------------------------------------------------------
 
-json_files=$(find root htdocs luasrc -name '*.json' -type f 2>/dev/null)
+json_files=$(find root htdocs luasrc ucode -name '*.json' -type f 2>/dev/null)
 if [ -z "$json_files" ]; then
 	bad "no JSON files found (the ACL is missing?)"
 elif command -v python3 >/dev/null 2>&1; then

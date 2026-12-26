@@ -7,14 +7,14 @@
 # and only new msgids are reported, so this script never destroys a translation.
 #
 # Recognised forms:
-#   views  <%:Some text%>          LuCI translate tag
-#   views  <%:Some text%>          (same, with %s/%d placeholders)
-#   js     FCC._('Some text')      client-side translate helper
-#   js     FCC._("Some text")
-#   ctrl   _("Some text")          controller string, e.g. a menu or tab name
+#   templates  {{ _("Some text") }}  ucode template translate call
+#   js         FCC._('Some text')    client-side translate helper
+#   js         FCC._("Some text")
+#   ctrl       _("Some text")        controller string, e.g. a menu or tab name
+#   menu.d     "title": "Some text"  LuCI menu titles, translated by the client
 #
-# The controller is scanned too, and it is not optional: the tab bar takes its
-# names from entry(..., _("Web Console"), ...) in luasrc/controller/fcc.lua, not
+# The controller and menu.d are scanned too, and they are not optional: the tab
+# bar takes its names from root/usr/share/luci/menu.d/luci-app-fcc.json, not
 # from anything the views print. A catalogue built only from the views drops
 # those keys the moment a view stops repeating them, and the tab bar silently
 # falls back to English — the same trap DESIGN_SPEC.md section 62 names for every
@@ -28,9 +28,10 @@ set -eu
 SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$SELF_DIR/.." && pwd)
 POT="$ROOT/po/templates/fcc.pot"
-VIEWS="$ROOT/luasrc/view/fcc"
+VIEWS="$ROOT/ucode/template/fcc"
 JS="$ROOT/htdocs/luci-static/resources/fcc"
-CTRL="$ROOT/luasrc/controller"
+CTRL="$ROOT/ucode/controller"
+MENU="$ROOT/root/usr/share/luci/menu.d/luci-app-fcc.json"
 
 CHECK=0
 [ "${1:-}" = "--check" ] && CHECK=1
@@ -45,21 +46,24 @@ trap 'rm -f "$tmp"' EXIT INT TERM
 # string in this package is a single line of plain text with no embedded quotes,
 # so no unescaping is needed.
 {
-	for f in "$VIEWS"/*.htm; do
+	for f in "$VIEWS"/*.ut; do
 		[ -f "$f" ] || continue
-		grep -o '<%:[^%]*%>' "$f" | sed 's/^<%://; s/%>$//'
+		grep -o '_("[^"]*")' "$f" | sed 's/^_("//; s/")$//'
+		grep -o "_('[^']*')" "$f" | sed "s/^_('//; s/')$//"
 	done
 	for f in "$JS"/*.js; do
 		[ -f "$f" ] || continue
 		grep -o "FCC\._('[^']*')" "$f" | sed "s/^FCC\._('//; s/')$//"
 		grep -o 'FCC\._("[^"]*")' "$f" | sed 's/^FCC\._("//; s/")$//'
 	done
-	for f in "$CTRL"/*.lua; do
+	for f in "$CTRL"/*.uc; do
 		[ -f "$f" ] || continue
-		# Controller strings are double-quoted with no embedded quotes, so
-		# this needs no parser.
 		grep -o '_("[^"]*")' "$f" | sed 's/^_("//; s/")$//'
+		grep -o "_('[^']*')" "$f" | sed "s/^_('//; s/')$//"
 	done
+	if [ -f "$MENU" ]; then
+		grep -o '"title": "[^"]*"' "$MENU" | sed 's/^"title": "//; s/"$//'
+	fi
 } | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' | LC_ALL=C sort -u > "$tmp"
 
 # --- emit -------------------------------------------------------------------
