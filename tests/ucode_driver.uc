@@ -12,6 +12,8 @@ import * as codec from 'fcc.codec';
 import * as exec from 'fcc.exec';
 import * as api from 'fcc.api';
 import * as jobs from 'fcc.jobs';
+import * as proxy from 'fcc.proxy';
+import * as httpclient from 'fcc.httpclient';
 import { make, uptime_secs } from './ucode_helpers.uc';
 
 let ctrl = require('controller.fcc');
@@ -255,6 +257,497 @@ function jparse(text) {
 		return null;
 	}
 };
+
+// ---------------------------------------------------------------------------
+// Proxy + HTTP client (tests/test_proxy.sh, gated by FCC_UCODE_PROXY_TEST)
+// ---------------------------------------------------------------------------
+
+function proxy_fake_stdin(text) {
+	let pos = 0;
+	let obj = {};
+	obj.reads = 0;
+	obj.read = function (n) {
+		obj.reads++;
+		if (n == "all") {
+			let out = substr(text, pos);
+			pos = length(text);
+			return out;
+		}
+		let want = +n;
+		if (pos >= length(text))
+			return "";
+		let out = substr(text, pos, want);
+		pos += length(out);
+		return out;
+	};
+	return obj;
+};
+
+function proxy_written(pf) {
+	return pf.state.body == null ? "" : pf.state.body;
+};
+
+function proxy_headers(pf) {
+	let out = [];
+	for (let line in pf.state.headers) {
+		let at = index(line, ": ");
+		if (at < 0)
+			continue;
+		push(out, {
+			name: substr(line, 0, at),
+			lname: lc(substr(line, 0, at)),
+			value: substr(line, at + 2)
+		});
+	}
+	return out;
+};
+
+function proxy_header_count(pf, lname) {
+	let n = 0;
+	for (let h in proxy_headers(pf)) {
+		if (h.lname == lname)
+			n++;
+	}
+	return n;
+};
+
+function proxy_header_value(pf, lname) {
+	for (let h in proxy_headers(pf)) {
+		if (h.lname == lname)
+			return h.value;
+	}
+	return null;
+};
+
+function proxy_serve(method, env, body) {
+	let pf = fake_http(method, {}, env);
+	let input = proxy_fake_stdin(body == null ? "" : body);
+	pf.input = input;
+	proxy.serve(pf.http, input);
+	return pf;
+};
+
+function proxy_use_uci(port, target, remote_port) {
+	paths.set_uci_cursor(fake_uci({
+		port: "" + port,
+		control_target: target,
+		remote_admin_port: "" + remote_port
+	}).cursor);
+};
+
+function proxy_log_for(logfile) {
+	return jparse(file_text(logfile));
+};
+
+function proxy_log_count(logfile) {
+	let d = proxy_log_for(logfile);
+	return d == null ? 0 : d.count;
+};
+
+function proxy_now_ms() {
+	let c = clock(true);
+	return c[0] * 1000 + c[1] / 1000000;
+};
+
+function proxy_repeat(ch, n) {
+	let parts = [];
+	let block = "";
+	while (length(block) < 1024 && length(block) < n)
+		block += ch;
+	let left = n;
+	while (left > 0) {
+		if (left >= length(block)) {
+			push(parts, block);
+			left -= length(block);
+		}
+		else {
+			push(parts, substr(block, 0, left));
+			left = 0;
+		}
+	}
+	return join("", parts);
+};
+
+if (getenv("FCC_UCODE_PROXY_TEST") != null && getenv("FCC_UCODE_PROXY_TEST") != "") {
+	let test_port = +getenv("FCC_PROXY_TEST_PORT");
+	let logfile = getenv("FCC_PROXY_SERVER_LOG");
+	let bodyfile = getenv("FCC_PROXY_SERVER_BODY");
+	let tmp = ctrl_tmpdir();
+	let base = "/cgi-bin/luci/admin/services/fcc/adminproxy";
+	let dead = socket.listen("127.0.0.1", 0);
+	let dead_port = dead.sockname().port;
+	dead.close();
+
+	proxy_use_uci(test_port, "local", 8082);
+	t.eq("proxy/upstream_is_loopback", proxy.upstream(),
+		"http://127.0.0.1:" + test_port);
+	proxy_use_uci(8082, "local", 8082);
+	t.eq("proxy/upstream_default_port", proxy.upstream(), "http://127.0.0.1:8082");
+	proxy_use_uci(test_port, "local", 8082);
+
+	// ---------------------------------------------------------------------
+	// HTTP client: real loopback socket against tests/ucode_proxy_server.uc
+	// ---------------------------------------------------------------------
+	let hc = httpclient.request({
+		host: "127.0.0.1", port: test_port, method: "GET",
+		path: "/admin/chunked", timeout: 5000
+	});
+	t.check("httpclient/chunked_status",
+		hc != null && hc.status == 200 && hc.reason == "OK",
+		sprintf("response=%J", hc));
+	t.eq("httpclient/chunked_body", hc?.body, "hello");
+	t.eq("httpclient/chunked_header_kept",
+		hc?.headers?.["transfer-encoding"], "chunked");
+	t.check("httpclient/chunked_chunks",
+		type(hc?.chunks) == "array" && join("", hc.chunks) == "hello",
+		sprintf("chunks=%J", hc?.chunks));
+
+	hc = httpclient.request({
+		host: "127.0.0.1", port: test_port, method: "GET",
+		path: "/admin/close", timeout: 5000
+	});
+	t.eq("httpclient/close_framed_body", hc?.body, "closed-body");
+
+	let bad = httpclient.request({
+		host: "192.168.5.20", port: test_port, method: "GET",
+		path: "/admin", timeout: 1000
+	});
+	t.check("httpclient/rejects_non_loopback",
+		bad != null && bad.kind == "invalid" && bad.error != null,
+		sprintf("response=%J", bad));
+
+	let refused = httpclient.request({
+		host: "127.0.0.1", port: dead_port, method: "GET",
+		path: "/admin", timeout: 1000
+	});
+	t.check("httpclient/refused_kind",
+		refused != null && refused.kind == "refused" && refused.error != null,
+		sprintf("response=%J", refused));
+
+	// ---------------------------------------------------------------------
+	// Where the request goes
+	// ---------------------------------------------------------------------
+	let pf = proxy_serve("GET", { REQUEST_URI: base }, "");
+	let lg = proxy_log_for(logfile);
+	let sent_count = proxy_log_count(logfile);
+	t.eq("serve/status_ok", pf.state.status_code, 200);
+	t.eq("serve/reason_ok", pf.state.status_msg, "OK");
+	t.eq("serve/body_relayed", proxy_written(pf), '{"ok":true}');
+	if (lg != null) {
+		t.eq("serve/upstream_target", lg.target, "/admin");
+		t.eq("serve/method_forwarded", lg.method, "GET");
+		t.eq("serve/host_is_loopback_authority", lg.headers.host,
+			"127.0.0.1:" + test_port);
+		t.eq("serve/identity_encoding", lg.headers["accept-encoding"], "identity");
+		t.eq("serve/connection_close", lg.headers.connection, "close");
+	}
+	else {
+		t.check("serve/server_log", false, "no upstream log written");
+	}
+
+	pf = proxy_serve("GET", {
+		REQUEST_URI: base,
+		HTTP_ORIGIN: "http://192.168.5.3",
+		HTTP_REFERER: "http://192.168.5.3/cgi-bin/luci",
+		HTTP_X_CUSTOM: "no",
+		HTTP_COOKIE: "sysauth=secret"
+	}, "");
+	lg = proxy_log_for(logfile);
+	if (lg != null) {
+		t.check("serve/origin_not_forwarded", lg.headers.origin == null);
+		t.check("serve/referer_not_forwarded", lg.headers.referer == null);
+		t.check("serve/unrelated_headers_not_forwarded", lg.headers["x-custom"] == null);
+		t.check("serve/cookie_not_forwarded", lg.headers.cookie == null);
+	}
+	else {
+		t.check("serve/origin_server_log", false, "no upstream log written");
+	}
+
+	function target_for(uri, qs, extra) {
+		let env = { REQUEST_URI: uri };
+		if (qs != null)
+			env.QUERY_STRING = qs;
+		if (extra != null) {
+			for (let k in extra)
+				env[k] = extra[k];
+		}
+		proxy_serve("GET", env, "");
+		let d = proxy_log_for(logfile);
+		return d == null ? null : d.target;
+	};
+
+	t.eq("serve/path_and_query",
+		target_for(base + "/code/abc?x=1", "x=1"), "/admin/code/abc?x=1");
+	t.eq("serve/no_query_no_question_mark",
+		target_for(base, ""), "/admin");
+	t.eq("serve/trailing_slash_dropped",
+		target_for(base + "/", null), "/admin");
+	t.eq("serve/page_below_the_base",
+		target_for(base + "/integrations", null), "/admin/integrations");
+	t.eq("serve/root_mounted_luci",
+		target_for("/admin/services/fcc/adminproxy/admin/x.js", null),
+		"/admin/admin/x.js");
+	t.eq("serve/script_name_path_info_fallback",
+		target_for(null, null, {
+			REQUEST_URI: null,
+			SCRIPT_NAME: "/cgi-bin/luci",
+			PATH_INFO: "/admin/services/fcc/adminproxy/x"
+		}), "/admin/x");
+
+	// ---------------------------------------------------------------------
+	// LAN mode: tunnel only, no local fallback
+	// ---------------------------------------------------------------------
+	proxy_use_uci(test_port, "lan", 8082);
+	t.eq("lan/upstream_is_the_tunnel", proxy.upstream(), "http://127.0.0.1:18082");
+
+	let empty_lib = tmp + "/empty-libexec";
+	exec.run_argv("/bin/mkdir", [ "-p", empty_lib ]);
+	paths.set_libexec(empty_lib);
+	let before_lan = proxy_log_count(logfile);
+	pf = proxy_serve("GET", { REQUEST_URI: base }, "");
+	let lan_body = proxy_written(pf);
+	t.eq("lan/no_tunnel_is_502", pf.state.status_code, 502);
+	t.contains("lan/failure_names_the_tunnel", lan_body, "SSH tunnel");
+	t.absent("lan/failure_does_not_name_the_local_port", lan_body,
+		"127.0.0.1:" + test_port);
+	t.contains("lan/missing_script_detail", lan_body,
+		"the remote control script is missing");
+	t.eq("lan/no_request_sent_without_tunnel",
+		proxy_log_count(logfile), before_lan);
+
+	let fake_lib = tmp + "/fake-libexec";
+	exec.run_argv("/bin/mkdir", [ "-p", fake_lib ]);
+	let rlog = tmp + "/remote.log";
+	write_script(fake_lib, "remote",
+		"printf '%s|' remote >> " + exec.shquote(rlog) + "\n" +
+		"for a in \"$@\"; do printf '%s|' \"$a\" >> " + exec.shquote(rlog) + "; done\n" +
+		"printf '\\n' >> " + exec.shquote(rlog) + "\n" +
+		"printf '%s\\n' '{\"error\":\"no key configured\"}'");
+	paths.set_libexec(fake_lib);
+	pf = proxy_serve("GET", { REQUEST_URI: base }, "");
+	lan_body = proxy_written(pf);
+	t.eq("lan/ensure_tunnel_failure_is_502", pf.state.status_code, 502);
+	t.contains("lan/ensure_tunnel_error_relayed", lan_body, "no key configured");
+	t.contains("lan/tunnel_ensure_called", file_text(rlog), "remote|tunnel-ensure|");
+	paths.reset_libexec();
+
+	// ---------------------------------------------------------------------
+	// Tunnel refusal diagnosis
+	// ---------------------------------------------------------------------
+	let rfile = tmp + "/tunnel.log";
+	function refusal_for(text) {
+		fs.writefile(rfile, text);
+		return proxy.tunnel_refusal(rfile);
+	};
+	let said = refusal_for("channel 1: open failed: administratively prohibited: open failed\n");
+	t.contains("refusal/forwarding_off_is_named", said, "refuses port forwarding");
+	t.contains("refusal/forwarding_off_points_at_the_setting", said,
+		"AllowTcpForwarding");
+	said = refusal_for("channel 1: open failed: connect failed: Connection refused\n");
+	t.contains("refusal/nothing_listening_is_named", said,
+		"nothing there answers on 127.0.0.1:8082");
+	said = refusal_for("channel 1: open failed: connect failed: Connection refused\n" +
+		"channel 1: open failed: administratively prohibited: open failed\n");
+	t.contains("refusal/newest_line_wins", said, "refuses port forwarding");
+	t.eq("refusal/unrecognised_line_stays_quiet",
+		refusal_for("Connection closed by 192.168.10.156 port 22\n"), null);
+	t.eq("refusal/no_log_stays_quiet",
+		proxy.tunnel_refusal(tmp + "/nonexistent-tunnel.log"), null);
+
+	proxy_use_uci(test_port, "local", 8082);
+
+	// ---------------------------------------------------------------------
+	// HTML / JS / JSON / redirect rewrites
+	// ---------------------------------------------------------------------
+	pf = proxy_serve("GET", { REQUEST_URI: base + "/html" }, "");
+	let body = proxy_written(pf);
+	t.contains("html/css_url_rewritten", body, base + "/static/app.css");
+	t.contains("html/js_url_rewritten", body, base + "/static/app.js");
+	t.absent("html/no_bare_admin_url_left", body, '"/admin/static');
+	t.contains("html/shim_injected", body, "__fccPath");
+	t.contains("html/shim_has_base", body, 'var base = "' + base + '"');
+	t.contains("html/shim_has_poll", body, "var poll = 2000");
+	t.contains("html/shim_shadows_native_event_attributes", body,
+		"Object.defineProperty(obj, name");
+	t.absent("html/shim_does_not_assign_native_accessors", body,
+		"this.onerror =");
+	t.contains("html/shim_maps_eventsource_url", body,
+		"new Native(url(u))");
+	let onerror_at = index(body, "src.onerror =");
+	let forward_at = index(body, "for (var type in listeners) forward");
+	t.check("html/shim_error_handler_precedes_forwarded_listeners",
+		onerror_at >= 0 && forward_at >= 0 && onerror_at < forward_at,
+		sprintf("onerror=%J forward=%J", onerror_at, forward_at));
+	t.absent("html/shim_placeholders_substituted", body, "__FCC_BASE__");
+	t.absent("html/shim_placeholders_substituted_poll", body, "__FCC_POLL__");
+	let shim_at = index(body, "__fccPath");
+	let app_at = index(body, "/static/app.js");
+	t.check("html/shim_precedes_the_app",
+		shim_at >= 0 && app_at >= 0 && shim_at < app_at,
+		sprintf("shim=%J app=%J", shim_at, app_at));
+
+	pf = proxy_serve("GET", { REQUEST_URI: base + "/static/app.js" }, "");
+	body = proxy_written(pf);
+	t.contains("js/pathname_goes_through_helper", body, "window.__fccPath()");
+	t.absent("js/pathname_read_removed", body, "window.location.pathname");
+	t.contains("js/literals_untouched", body, '"/admin/code"');
+
+	pf = proxy_serve("GET", { REQUEST_URI: base + "/json" }, "");
+	body = proxy_written(pf);
+	t.contains("json/admin_url_rewritten", body, '"admin_url":"' + base + '"');
+	t.contains("json/other_data_untouched", body, '"note":"see /admin/help"');
+
+	pf = proxy_serve("GET", { REQUEST_URI: base + "/json-foreign" }, "");
+	body = proxy_written(pf);
+	t.contains("json/foreign_admin_url_kept", body,
+		'"admin_url":"http://192.168.5.3:8082/admin"');
+
+	pf = proxy_serve("GET", { REQUEST_URI: base + "/redirect" }, "");
+	t.eq("redirect/status_relayed", pf.state.status_code, 307);
+	t.eq("redirect/location_rewritten",
+		proxy_header_value(pf, "location"), base + "/");
+	t.eq("redirect/location_not_duplicated", proxy_header_count(pf, "location"), 1);
+
+	pf = proxy_serve("GET", { REQUEST_URI: base + "/redirect-lower" }, "");
+	t.eq("lowercase/location_rewritten",
+		proxy_header_value(pf, "location"), base + "/");
+	t.eq("lowercase/location_not_relayed_twice", proxy_header_count(pf, "location"), 1);
+
+	pf = proxy_serve("GET", { REQUEST_URI: base + "/redirect-external" }, "");
+	t.eq("redirect/external_location_kept",
+		proxy_header_value(pf, "location"), "https://example.com/admin/");
+
+	pf = proxy_serve("GET", { REQUEST_URI: base + "/html-lower" }, "");
+	t.eq("lowercase/content_type_kept",
+		proxy_header_value(pf, "content-type"), "text/html; charset=utf-8");
+	t.eq("lowercase/content_type_not_relayed_twice",
+		proxy_header_count(pf, "content-type"), 1);
+	t.contains("lowercase/html_still_rewritten", proxy_written(pf),
+		base + "/static/app.css");
+
+	pf = proxy_serve("GET", { REQUEST_URI: base + "/chunked" }, "");
+	t.eq("chunked/body_decoded", proxy_written(pf), "hello");
+	t.eq("headers/transfer_encoding_dropped",
+		proxy_header_count(pf, "transfer-encoding"), 0);
+
+	// ---------------------------------------------------------------------
+	// Event feed: first complete event, early socket close
+	// ---------------------------------------------------------------------
+	let t0 = proxy_now_ms();
+	pf = proxy_serve("GET", { REQUEST_URI: base + "/feed" }, "");
+	let elapsed = proxy_now_ms() - t0;
+	body = proxy_written(pf);
+	t.contains("feed/first_event_relayed", body, "event: feed.ready");
+	t.contains("feed/first_event_payload_relayed", body, '{"sessions":[]}');
+	t.absent("feed/coalesced_second_event_dropped", body, "session.updated");
+	t.check("feed/connection_closed_early", elapsed < 2000,
+		sprintf("elapsed_ms=%J", elapsed));
+
+	pf = proxy_serve("GET", { REQUEST_URI: base + "/feed-split" }, "");
+	body = proxy_written(pf);
+	t.contains("feed/split_event_reassembled", body, 'data: {"a":1}');
+	t.absent("feed/split_event_stops_at_first", body, "session.updated");
+
+	pf = proxy_serve("GET", { REQUEST_URI: base + "/feed-partial" }, "");
+	t.eq("feed/unterminated_event_not_written", proxy_written(pf), "");
+	t.check("feed/unterminated_status_ok",
+		pf.state.status_code == null || pf.state.status_code == 200,
+		sprintf("status=%J", pf.state.status_code));
+
+	// ---------------------------------------------------------------------
+	// Failure, limits, bodies and headers
+	// ---------------------------------------------------------------------
+	proxy_use_uci(dead_port, "local", 8082);
+	pf = proxy_serve("GET", { REQUEST_URI: base }, "");
+	let failure = proxy_written(pf);
+	t.eq("failure/status_is_502", pf.state.status_code, 502);
+	t.eq("failure/reason_is_bad_gateway", pf.state.status_msg, "Bad Gateway");
+	t.contains("failure/names_the_upstream", failure,
+		"http://127.0.0.1:" + dead_port);
+	t.contains("failure/points_at_the_config_page", failure, "Configuration");
+	t.contains("failure/connection_error_named", failure, "Connection refused");
+	t.contains("failure/content_type_html", proxy_header_value(pf, "content-type"),
+		"text/html");
+	proxy_use_uci(test_port, "local", 8082);
+
+	let before_big = proxy_log_count(logfile);
+	pf = proxy_serve("POST", {
+		REQUEST_URI: base,
+		CONTENT_LENGTH: "1048577",
+		CONTENT_TYPE: "application/json"
+	}, "short");
+	t.eq("limit/declared_oversized_refused", pf.state.status_code, 413);
+	t.eq("limit/declared_oversized_not_read", pf.input.reads, 0);
+	t.eq("limit/declared_oversized_not_forwarded",
+		proxy_log_count(logfile), before_big);
+	pf = proxy_serve("POST", {
+		REQUEST_URI: base,
+		CONTENT_TYPE: "application/json"
+	}, proxy_repeat("a", 1048577));
+	t.eq("limit/oversized_body_refused", pf.state.status_code, 413);
+	t.eq("limit/oversized_body_not_forwarded",
+		proxy_log_count(logfile), before_big);
+	t.contains("limit/refusal_is_text", proxy_written(pf),
+		"request body too large for the FCC Admin proxy");
+
+	let big = proxy_repeat("a", 1048576);
+	let before_cap = proxy_log_count(logfile);
+	pf = proxy_serve("POST", {
+		REQUEST_URI: base,
+		CONTENT_LENGTH: "1048576",
+		CONTENT_TYPE: "application/json",
+		HTTP_ACCEPT: "application/json"
+	}, big);
+	lg = proxy_log_for(logfile);
+	t.eq("limit/body_at_cap_response", pf.state.status_code, 200);
+	t.eq("limit/body_at_cap_forwarded_count",
+		proxy_log_count(logfile), before_cap + 1);
+	if (lg != null) {
+		t.eq("limit/post_method_forwarded", lg.method, "POST");
+		t.eq("limit/content_type_forwarded",
+			lg.headers["content-type"], "application/json");
+		t.eq("limit/accept_forwarded", lg.headers.accept, "application/json");
+		t.eq("limit/body_at_cap_forwarded", lg.body_len, 1048576);
+	}
+	else {
+		t.check("limit/cap_server_log", false, "no upstream log written");
+	}
+	t.eq("limit/body_file_matches_cap", length(file_text(bodyfile)), 1048576);
+
+	pf = proxy_serve("HEAD", { REQUEST_URI: base + "/html" }, "");
+	t.eq("head/no_body_written", proxy_written(pf), "");
+	t.eq("head/status_ok", pf.state.status_code, 200);
+
+	pf = proxy_serve("GET", { REQUEST_URI: base + "/304" }, "");
+	t.eq("not_modified/status", pf.state.status_code, 304);
+	t.eq("not_modified/no_body_written", proxy_written(pf), "");
+
+	pf = proxy_serve("GET", { REQUEST_URI: base + "/204" }, "");
+	t.eq("no_content/status", pf.state.status_code, 204);
+	t.eq("no_content/no_body_written", proxy_written(pf), "");
+
+	pf = proxy_serve("GET", { REQUEST_URI: base + "/headers" }, "");
+	t.eq("headers/content_type_kept",
+		proxy_header_value(pf, "content-type"), "text/html; charset=utf-8");
+	t.eq("headers/content_type_once", proxy_header_count(pf, "content-type"), 1);
+	t.eq("headers/content_length_dropped",
+		proxy_header_count(pf, "content-length"), 0);
+	t.eq("headers/connection_dropped",
+		proxy_header_count(pf, "connection"), 0);
+	t.eq("headers/keep_alive_dropped",
+		proxy_header_count(pf, "keep-alive"), 0);
+	t.eq("headers/proxy_authenticate_dropped",
+		proxy_header_count(pf, "proxy-authenticate"), 0);
+	t.eq("headers/upstream_header_relayed",
+		proxy_header_value(pf, "x-upstream"), "yes");
+
+	paths.reset_uci_cursor();
+	paths.reset_libexec();
+	exec.run_argv("/bin/rm", [ "-rf", tmp ]);
+
+	let failed = t.finish();
+	exit(0);
+}
 
 // ---------------------------------------------------------------------------
 // validate — the same boundaries as util.lua

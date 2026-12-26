@@ -133,10 +133,17 @@ done
 [ -z "$forbidden" ] && ok "DEPENDS pulls in no language runtime" \
 	|| bad "DEPENDS pulls in a runtime:$forbidden"
 
-for d in luci-base luci-compat curl ca-bundle tmux; do
+for d in luci-base luci-lua-runtime ucode ucode-mod-fs ucode-mod-uci \
+	ucode-mod-ubus ucode-mod-uloop ucode-mod-socket curl ca-bundle tmux; do
 	case "$depends" in
 		*"+$d"*) : ;;
 		*) bad "DEPENDS is missing +$d" ;;
+	esac
+done
+for d in luci-compat luci-lib-httpclient; do
+	case "$depends" in
+		*"$d"*) bad "DEPENDS must not pull in $d: the proxy is ucode now" ;;
+		*) ok "DEPENDS does not pull in $d" ;;
 	esac
 done
 case "$depends" in

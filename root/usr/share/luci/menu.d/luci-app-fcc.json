@@ -85,9 +85,9 @@
 	},
 	"admin/services/fcc/adminproxy": {
 		"action": {
-			"type": "call",
-			"module": "luci.fcc.adminproxy",
-			"function": "serve"
+			"type": "function",
+			"module": "luci.controller.fcc",
+			"function": "action_adminproxy"
 		},
 		"depends": {
 			"acl": [ "luci-app-fcc" ]
@@ -96,9 +96,9 @@
 	},
 	"admin/services/fcc/adminproxy/*": {
 		"action": {
-			"type": "call",
-			"module": "luci.fcc.adminproxy",
-			"function": "serve"
+			"type": "function",
+			"module": "luci.controller.fcc",
+			"function": "action_adminproxy"
 		},
 		"depends": {
 			"acl": [ "luci-app-fcc" ]

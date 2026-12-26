@@ -19,7 +19,7 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 
 SCRIPT="$ROOT/root/usr/libexec/fcc/remote.sh"
 LIBDIR="$ROOT/root/usr/libexec/fcc"
-MOD="$ROOT/luasrc/fcc/adminproxy.lua"
+MOD="$ROOT/ucode/fcc/proxy.uc"
 
 TMP=""
 BIN=""

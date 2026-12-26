@@ -681,14 +681,14 @@
 	 * A link to FCC's Integrations page, or null.
 	 *
 	 * That page is FCC's own admin UI rather than a LuCI view, and it is served
-	 * through this package's reverse proxy (luasrc/fcc/adminproxy.lua): the FCC
+	 * through this package's reverse proxy (ucode/fcc/proxy.uc): the FCC
 	 * server refuses every admin route to anything that is not on the machine
 	 * itself, so the proxy is the only way a browser elsewhere can reach it.
 	 * console.htm hands the proxy's base over as FCC_ADMIN; a page opened
 	 * without it still gets the sentence, just not the button.
 	 *
 	 * The path is written without the server's own /admin prefix. That prefix
-	 * belongs to the proxy, not to the browser: adminproxy.lua's shim maps the
+	 * belongs to the proxy, not to the browser: proxy.uc's shim maps the
 	 * SPA's "/admin/x" to base + "/x" at the browser boundary and serve() puts
 	 * the /admin back before forwarding. A URL that spelled it here too would
 	 * be forwarded as /admin/admin/integrations — which is exactly the
@@ -716,7 +716,7 @@
 	 * served from.
 	 *
 	 * This is FCC's own admin API — the call the Integrations page's Connect
-	 * button makes — reached below the same base: adminproxy.lua's serve() puts
+	 * button makes — reached below the same base: proxy.uc's serve() puts
 	 * the server's /admin back and forwards to the loopback FCC server, so the
 	 * request leaves from this router and satisfies the server's
 	 * loopback-only admin check. No token travels here because none is asked

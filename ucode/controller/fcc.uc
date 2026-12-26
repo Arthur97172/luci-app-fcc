@@ -14,6 +14,7 @@ import * as codec from 'fcc.codec';
 import * as config from 'fcc.config';
 import * as sessions from 'fcc.sessions';
 import * as server from 'fcc.server';
+import * as proxy from 'fcc.proxy';
 
 function as_text(v) {
 	if (v == null)
@@ -165,6 +166,11 @@ function action_install() {
 
 function action_popout() {
 	return action_page("popout");
+};
+
+function action_adminproxy() {
+	let env = host_env();
+	return proxy.serve(env.http);
 };
 
 // ---------------------------------------------------------------------------
@@ -1014,5 +1020,6 @@ return {
 	action_info: action_info,
 	action_install: action_install,
 	action_popout: action_popout,
+	action_adminproxy: action_adminproxy,
 	action_api: action_api
 };

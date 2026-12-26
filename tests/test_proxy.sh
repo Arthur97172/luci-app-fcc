@@ -12,60 +12,125 @@
 # the peer is loopback, and access stays behind LuCI's own authentication — a
 # stronger gate than the loopback check it stands in for.
 #
-# The behaviour runs in tests/proxy_driver.lua against a stubbed LuCI, because
-# what matters is what serve() hands to the HTTP client, which is not greppable.
-# This file supplies the interpreter, reports the driver's results through the
-# shared harness, and adds the packaging checks that need the tree.
+# The behaviour runs in tests/ucode_driver.uc against a real loopback HTTP/SSE
+# upstream (tests/ucode_proxy_server.uc), because what matters is what reaches
+# the upstream socket and what comes back to the browser. This file supplies
+# the interpreter, starts the upstream, reports every check through the shared
+# harness, and adds the packaging checks that need the tree.
 
 TESTS_NAME="proxy"
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 . "$(dirname -- "$0")/lib.sh"
 
-CTRL="$ROOT/luasrc/controller/fcc.lua"
-MOD="$ROOT/luasrc/fcc/adminproxy.lua"
+CTRL="$ROOT/ucode/controller/fcc.uc"
+MOD="$ROOT/ucode/fcc/proxy.uc"
+HTTPCLIENT="$ROOT/ucode/fcc/httpclient.uc"
+OLD_MOD="$ROOT/luasrc/fcc/adminproxy.lua"
+MENU="$ROOT/root/usr/share/luci/menu.d/luci-app-fcc.json"
 REMOTE="$ROOT/root/usr/libexec/fcc/remote.sh"
 MAKEFILE="$ROOT/Makefile"
-VIEW="$ROOT/luasrc/view/fcc/config.htm"
+VIEW="$ROOT/ucode/template/fcc/config.ut"
 
-# Prefer 5.1, as tests/test_lua.sh does: it is what LuCI on OpenWrt runs.
-LUA=""
-for _tp_c in lua5.1 lua luajit; do
-	if command -v "$_tp_c" >/dev/null 2>&1; then LUA="$_tp_c"; break; fi
-done
+_find_ucode() {
+	if [ -n "${UCODE:-}" ] && [ -x "$UCODE" ]; then printf '%s' "$UCODE"; return 0; fi
+	if command -v ucode >/dev/null 2>&1; then command -v ucode; return 0; fi
+	return 1
+}
+
+UCODE_BIN="$(_find_ucode || true)"
 
 _tp_out=""
 _tp_rc=1
+_tp_server_pid=""
+_tp_tmp=""
+
+start_upstream() {
+	_tp_tmp="$(mktemp -d)"
+	_tp_port_file="$_tp_tmp/port"
+	_tp_log="$_tp_tmp/request.json"
+	_tp_body="$_tp_tmp/body"
+	FCC_PROXY_SERVER_PORT_FILE="$_tp_port_file" \
+	FCC_PROXY_SERVER_LOG="$_tp_log" \
+	FCC_PROXY_SERVER_BODY="$_tp_body" \
+	"$UCODE_BIN" -L "$ROOT/ucode" "$ROOT/tests/ucode_proxy_server.uc" \
+		> "$_tp_tmp/server.out" 2>&1 &
+	_tp_server_pid=$!
+	_tp_i=0
+	while [ ! -s "$_tp_port_file" ] && [ "$_tp_i" -lt 100 ]; do
+		if ! kill -0 "$_tp_server_pid" 2>/dev/null; then
+			return 1
+		fi
+		sleep 0.05
+		_tp_i=$((_tp_i + 1))
+	done
+	[ -s "$_tp_port_file" ] || return 1
+	_tp_port="$(cat "$_tp_port_file")"
+	return 0
+}
+
+stop_upstream() {
+	if [ -n "$_tp_server_pid" ]; then
+		kill "$_tp_server_pid" 2>/dev/null
+		wait "$_tp_server_pid" 2>/dev/null
+		_tp_server_pid=""
+	fi
+	if [ -n "$_tp_tmp" ]; then
+		rm -rf "$_tp_tmp"
+		_tp_tmp=""
+	fi
+}
 
 run_driver() {
 	if [ -n "$_tp_out" ] || [ "$_tp_rc" -eq 0 ]; then return 0; fi
-	if [ -z "$LUA" ]; then return 1; fi
+	if [ -z "$UCODE_BIN" ]; then return 1; fi
+	if ! start_upstream; then
+		if [ -n "$_tp_tmp" ]; then
+			_tp_out="upstream did not start: $(cat "$_tp_tmp/server.out" 2>/dev/null)"
+		else
+			_tp_out="upstream did not start"
+		fi
+		stop_upstream
+		return 0
+	fi
 	_tp_file="$(mktemp)"
+	FCC_UCODE_PROXY_TEST=1 \
+	FCC_PROXY_TEST_PORT="$_tp_port" \
+	FCC_PROXY_SERVER_LOG="$_tp_log" \
+	FCC_PROXY_SERVER_BODY="$_tp_body" \
 	FCC_TEST_ROOT="$ROOT" \
 	FCC_AGENTS_CONF="$ROOT/root/usr/share/luci-app-fcc/agents.conf" \
 	FCC_VERSION_FILE="$ROOT/VERSION" \
-	"$LUA" "$ROOT/tests/proxy_driver.lua" > "$_tp_file" 2>&1
+	"$UCODE_BIN" -L "$ROOT/ucode" "$ROOT/tests/ucode_driver.uc" > "$_tp_file" 2>&1
 	_tp_rc=$?
 	_tp_out="$(cat "$_tp_file")"
 	rm -f "$_tp_file"
+	stop_upstream
 	return 0
 }
 
 report_driver() {
-	if [ -z "$LUA" ]; then
-		skip "no Lua interpreter available"
+	if [ -z "$UCODE_BIN" ]; then
+		fail "no ucode interpreter found (set UCODE or put ucode on PATH)"
 		return
 	fi
 	run_driver
 	_tp_f="$(mktemp)"
 	printf '%s\n' "$_tp_out" > "$_tp_f"
+	_tp_n=0
 	while IFS= read -r _tp_line; do
 		case "$_tp_line" in
-			'ok '*)   pass ;;
-			'fail '*) fail "$(printf '%s' "${_tp_line#fail }" | tr '|' ':')" ;;
+			'ok '*)   pass; _tp_n=$((_tp_n + 1)) ;;
+			'fail '*) fail "$(printf '%s' "${_tp_line#fail }" | tr '|' ':')"; _tp_n=$((_tp_n + 1)) ;;
 		esac
 	done < "$_tp_f"
 	rm -f "$_tp_f"
+	if [ "$_tp_n" -eq 0 ]; then
+		fail "ucode proxy driver produced no checks: $(printf '%s' "$_tp_out" | head -c 300)"
+	fi
+	_tp_r="$(printf '%s\n' "$_tp_out" | sed -n 's/^RESULT \([0-9][0-9]*\) \([0-9][0-9]*\)$/\1 \2/p' | tail -1)"
+	assert_eq "$_tp_n" "$(printf '%s' "$_tp_r" | cut -d' ' -f1)" "driver reported every proxy check in RESULT"
+	assert_eq "0" "$(printf '%s' "$_tp_r" | cut -d' ' -f2)" "driver RESULT has no proxy failures"
 }
 
 # ---------------------------------------------------------------------------
@@ -75,109 +140,91 @@ test_the_proxy_behaves() {
 }
 
 test_the_module_is_installed() {
-	# The controller loads it with pcall(require, ...), so a module the manifest
-	# forgot is not a 500 — it is a page that says the proxy is unavailable.
-	# That is the right failure, and it is also one a packaging check should
-	# never let through.
-	assert_file "$MOD" "the proxy module is in the tree"
-	assert_contains "$(cat "$MAKEFILE")" 'luci/fcc/adminproxy.lua' \
-		"the manifest installs it under /usr/lib/lua/luci/fcc/"
+	assert_file "$MOD"
+	assert_file "$HTTPCLIENT"
+	assert_contains "$(cat "$MAKEFILE")" './ucode/fcc/proxy.uc $(1)/usr/share/ucode/fcc/proxy.uc' \
+		"the manifest installs the proxy module"
+	assert_contains "$(cat "$MAKEFILE")" './ucode/fcc/httpclient.uc $(1)/usr/share/ucode/fcc/httpclient.uc' \
+		"the manifest installs the HTTP client module"
+	assert_not_contains "$(cat "$MAKEFILE")" 'adminproxy.lua' \
+		"the old Lua proxy is no longer installed"
+	assert_no "the old Lua proxy is gone from the tree" test -f "$OLD_MOD"
 }
 
 test_the_module_compiles() {
-	if [ -z "$LUA" ]; then
-		skip "no Lua interpreter available"
+	if [ -z "$UCODE_BIN" ]; then
+		fail "no ucode interpreter found (set UCODE or put ucode on PATH)"
 		return
 	fi
-	"$LUA" -e "assert(loadfile('$MOD'))" >/dev/null 2>&1
-	assert_eq "0" "$?" "the proxy module compiles"
+	"$UCODE_BIN" -L "$ROOT/ucode" -e \
+		"import * as p from 'fcc.proxy'; import * as h from 'fcc.httpclient';" \
+		>/dev/null 2>&1
+	assert_eq "0" "$?" "the proxy and HTTP client modules compile"
 }
 
 test_the_route_is_behind_luci_auth() {
-	# The route is inside the admin tree, so reaching it requires a LuCI session.
-	# That is the point of proxying rather than listening on a LAN port: the FCC
-	# admin API is not authenticated at all, so anything that reaches it directly
-	# reaches all of it.
-	assert_contains "$(cat "$CTRL")" 'entry({ "admin", "services", "fcc", "adminproxy" }' \
+	assert_contains "$(cat "$MENU")" '"admin/services/fcc/adminproxy"' \
 		"the proxy route is inside the admin tree"
-
-	# And the module must never build an upstream from the configured bind. A
-	# bind other than loopback is exactly the case this proxy exists for, and
-	# reaching it would put the browser's problem back.
-	assert_not_contains "$(cat "$MOD")" 'main", "bind"' \
+	assert_contains "$(cat "$MENU")" '"admin/services/fcc/adminproxy/*"' \
+		"the wildcard proxy route is inside the admin tree"
+	assert_contains "$(cat "$MENU")" '"luci-app-fcc"' \
+		"the proxy route requires the luci-app-fcc ACL"
+	assert_contains "$(cat "$MENU")" '"action_adminproxy"' \
+		"the route calls the ucode controller action"
+	assert_not_contains "$(cat "$MENU")" 'luci.fcc.adminproxy' \
+		"the menu no longer calls the Lua bridge"
+	assert_contains "$(cat "$CTRL")" 'function action_adminproxy()' \
+		"the controller exports the proxy action"
+	assert_not_contains "$(cat "$MOD")" '"main", "bind"' \
 		"the proxy never reads the bind address"
-	assert_contains "$(cat "$MOD")" 'return "http://127.0.0.1:" .. port()' \
+	assert_contains "$(cat "$MOD")" 'return "http://127.0.0.1:" + port();' \
 		"its upstream is loopback, always"
+	assert_not_contains "$(cat "$MOD")" 'http.content' \
+		"the proxy reads the request body from stdin, not LuCI's capped helper"
+	assert_not_contains "$(cat "$MOD")" 'formvalue' \
+		"the proxy does not use LuCI form decoding"
+	assert_contains "$(cat "$MOD")" 'fs.stdin' \
+		"the proxy reads the raw request body from fs.stdin"
 }
 
 test_the_link_and_the_proxy_agree_on_the_route() {
-	# The page's href and the module's ROUTE constant are two spellings of one
-	# path. A drift between them is a link to a 404 that no other check notices,
-	# because the route would still be registered — just somewhere else.
-	#
-	# The two spellings differ by the leading slash and only by it: url() takes
-	# a path relative to the LuCI root, ROUTE is absolute because it is also
-	# what the shim strips a request path against. Comparing them after that
-	# slash is removed keeps the check about the route rather than about the
-	# convention each side writes it in.
-	_ts_route="$(grep -o 'ROUTE = "[^"]*"' "$MOD" | sed 's/^ROUTE = "\///; s/"$//')"
-	assert_contains "$(cat "$VIEW")" "url(\"$_ts_route\")" \
-		"the Admin link points at the path the module is mounted on"
-	assert_contains "$(cat "$MOD")" "ROUTE = \"/$_ts_route\"" \
-		"and that is the route the module declares"
+	_ts_route="$(grep -o 'ROUTE = "[^"]*"' "$MOD" | sed 's/^ROUTE = "//; s/"$//')"
+	assert_eq "/admin/services/fcc/adminproxy" "$_ts_route" \
+		"the proxy declares the admin route"
+	assert_contains "$(cat "$CTRL")" 'let admin_url = "/admin/services/fcc/adminproxy";' \
+		"the controller's default Admin URL is that route"
+	assert_contains "$(cat "$CTRL")" 'd.build_url("admin", "services", "fcc", "adminproxy")' \
+		"and the dispatcher builds the same route"
+	assert_contains "$(cat "$VIEW")" '{{ fcc_admin }}' \
+		"the Admin link points at the controller's Admin URL"
 }
 
 test_lan_mode_goes_through_the_tunnel() {
-	# The FCC server refuses every admin route to a non-loopback peer, and that
-	# is true of the remote server as much as the local one. LAN mode therefore
-	# has to reach it through the ssh -L forward remote.sh opened, not by
-	# dialling the remote address. Two things make that work and both are cheap
-	# to get wrong: the upstream (the tunnel's local end) and the Host header
-	# (the remote server's own Admin port, which is what it compares).
-	assert_contains "$(cat "$MOD")" 'return "http://127.0.0.1:" .. TUNNEL_PORT' \
+	assert_contains "$(cat "$MOD")" 'return "http://127.0.0.1:" + TUNNEL_PORT' \
 		"LAN mode dials the local end of the SSH forward"
-	assert_contains "$(cat "$MOD")" 'Host = host_header(),' \
+	assert_contains "$(cat "$MOD")" 'Host: host_header(),' \
 		"and sets the Host header rather than forwarding the browser's"
-	assert_contains "$(sed -n '/^local function host_header/,/^end/p' "$MOD")" \
+	assert_contains "$(sed -n '/function host_header/,/^};/p' "$MOD")" \
 		'remote_admin_port()' \
 		"the LAN Host names the remote server's Admin port"
 	assert_contains "$(cat "$MOD")" 'ensure_tunnel()' \
 		"the tunnel is ensured before the request is forwarded"
-	assert_contains "$(cat "$MOD")" 'TUNNEL_PID  = "/tmp/fcc-remote-tunnel.pid"' \
+	assert_contains "$(cat "$MOD")" 'TUNNEL_PID = "/tmp/fcc-remote-tunnel.pid"' \
 		"from the pid file remote.sh writes"
-	assert_not_contains "$(cat "$MOD")" 'main", "remote_host"' \
+	assert_not_contains "$(cat "$MOD")" '"remote_host"' \
 		"the proxy never dials the stored LAN address directly"
 }
 
 test_a_tunnel_that_carries_nothing_says_why() {
-	# The tunnel can be listening on the router and still carry nothing, because
-	# the far side's sshd only answers when the first channel is opened. Its
-	# answer — "administratively prohibited" when AllowTcpForwarding is off,
-	# "connect failed" when nothing answers on the far loopback — is written to
-	# ssh's log and nowhere else. Without reading it back the page says
-	# "Connection reset by peer", which names no cause and suggests no action.
-	#
-	# The message translation itself is exercised in tests/proxy_driver.lua; what
-	# is pinned here is that the dial failure consults the log at all, and that
-	# both files name the same one.
-	assert_contains \
-		"$(sed -n '/local code, response, buffer, sock = httpclient.request_raw/,/Connection failed/p' "$MOD")" \
-		'tunnel_refusal()' \
+	assert_contains "$(cat "$MOD")" 'tunnel_refusal()' \
 		"a failed dial in LAN mode asks the tunnel log why"
-	assert_contains "$(cat "$MOD")" 'TUNNEL_LOG  = "/tmp/fcc-remote-tunnel.log"' \
+	assert_contains "$(cat "$MOD")" 'TUNNEL_LOG = "/tmp/fcc-remote-tunnel.log"' \
 		"the log remote.sh writes"
 	assert_contains "$(cat "$REMOTE")" 'FCC_REMOTE_TUNNEL_LOG:-/tmp/fcc-remote-tunnel.log' \
 		"and both sides spell it the same"
 }
 
 test_the_shim_survives_a_double_application() {
-	# The shim's url() maps a leading /admin to the base and passes anything else
-	# through. That is what makes it safe to patch fetch, EventSource, pushState
-	# and replaceState all at once — a URL already translated is left alone.
-	# Stated here because the alternative (rewriting the SPA's literals) is the
-	# change that looks equivalent and is not: the code-sessions module matches
-	# the current path against /^\/admin\/code\/([0-9a-f-]+)$/ and compares it
-	# with the literals it pushed, so half the file would be in one convention.
 	assert_contains "$(cat "$MOD")" 'u.slice(0, 6) === "/admin" ? base + u.slice(6) : u' \
 		"the shim's url() only rewrites a leading /admin"
 	assert_contains "$(cat "$MOD")" 'window.__fccPath = function ()' \

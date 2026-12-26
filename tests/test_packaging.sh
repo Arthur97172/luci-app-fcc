@@ -251,14 +251,23 @@ test_no_runtime_dependencies() {
 }
 
 test_declared_dependencies_are_used() {
-	# Every dependency should be a thing the code actually calls. These five are
-	# the ones the backend shells out to.
+	# The backend needs LuCI's ucode base, the explicit ucode modules the proxy
+	# and controller import, and the shell tools. luci-lua-runtime is explicitly
+	# transitional for the still-Lua console CGI; luci-compat and the old Lua
+	# HTTP client must not come back now that the proxy is ucode.
 	_ts_depends="$(sed -n '/^define Package\/luci-app-fcc$/,/^endef$/p' "$MAKEFILE" \
 		| sed -n 's/^[[:space:]]*DEPENDS:=//p')"
-	for _ts_d in luci-base luci-compat curl ca-bundle tmux; do
+	for _ts_d in luci-base luci-lua-runtime ucode ucode-mod-fs ucode-mod-uci \
+		ucode-mod-ubus ucode-mod-uloop ucode-mod-socket curl ca-bundle tmux; do
 		case "$_ts_depends" in
 			*"+$_ts_d"*) pass ;;
 			*) fail "DEPENDS is missing +$_ts_d: [$_ts_depends]" ;;
+		esac
+	done
+	for _ts_d in luci-compat luci-lib-httpclient; do
+		case "$_ts_depends" in
+			*"$_ts_d"*) fail "DEPENDS must not pull in $_ts_d: [$_ts_depends]" ;;
+			*) pass ;;
 		esac
 	done
 }

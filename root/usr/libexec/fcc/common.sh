@@ -133,7 +133,7 @@ fcc_uci_get() {
 # ---------------------------------------------------------------------------
 # Server bind address
 #
-# The FCC Admin UI is served through LuCI (luci.fcc.adminproxy), and the proxy
+# The FCC Admin UI is served through LuCI (ucode/fcc/proxy.uc), and the proxy
 # reaches the server at 127.0.0.1:<port>. That request has to arrive *from*
 # loopback, because upstream refuses every admin route to anything else — see
 # free_claude_code/api/admin_security.py, require_loopback_admin(), which checks

@@ -219,20 +219,21 @@ test_every_action_is_declared() {
 }
 
 test_the_proxy_route_is_a_leaf() {
-	# Until the proxy itself is ported in Phase 4, this route calls the remaining
-	# Lua module directly. A hand-written entry needs the two things the actions
-	# loop sets for it: a terminal route, so the dispatcher does not treat it as
-	# a parent, and no title, so the menu does not list it. Without the title
-	# absent the page would appear as a menu entry named "adminproxy".
+	# The proxy is a ucode function route now, not a Lua call bridge. It still
+	# needs the two things a hand-written entry needs: a terminal route, so the
+	# dispatcher does not treat it as a parent, and no title, so the menu does
+	# not list it. Without the title absent the page would appear as a menu
+	# entry named "adminproxy".
 	_ts_route="$(menu_route admin/services/fcc/adminproxy)"
-	assert_contains "$_ts_route" '"type": "call"' "the proxy route uses the Lua bridge"
-	assert_contains "$_ts_route" '"module": "luci.fcc.adminproxy"' \
-		"the proxy route loads the remaining Lua proxy module"
-	assert_contains "$_ts_route" '"function": "serve"' "the proxy route calls serve"
+	assert_contains "$_ts_route" '"type": "function"' "the proxy route is a ucode function route"
+	assert_contains "$_ts_route" '"module": "luci.controller.fcc"' \
+		"the proxy route loads the ucode controller"
+	assert_contains "$_ts_route" '"function": "action_adminproxy"' "the proxy route calls action_adminproxy"
 	assert_contains "$_ts_route" '"firstchild_ineligible": true' "the route is a leaf"
 	assert_not_contains "$_ts_route" '"title"' \
 		"and it has no title, so it is not a menu entry"
-	assert_file "$ROOT/luasrc/fcc/adminproxy.lua"
+	assert_file "$ROOT/ucode/fcc/proxy.uc"
+	assert_no "the Lua proxy module is gone" test -e "$ROOT/luasrc/fcc/adminproxy.lua"
 }
 
 test_require_post_rejects_non_post() {

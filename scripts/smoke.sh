@@ -420,10 +420,10 @@ do
 	smoke_check "$_sm_f" 0 "$_sm_rc"
 done
 
-# The Lua half of LuCI lives in luci-lua-runtime, which reaches us only through
-# luci-compat. If that dependency is ever dropped the package still installs
-# cleanly and the controller is simply never loaded, so the dispatcher is the
-# thing worth asserting on.
+# The Lua half of LuCI lives in luci-lua-runtime, declared transitionally for
+# the console CGI until it moves to ucode. If that dependency is ever dropped
+# the package still installs cleanly and the CGI is simply never used, so the
+# dispatcher/runtime is the thing worth asserting on.
 _sm_rc=0
 smoke_sh '[ -e /usr/lib/lua/luci/dispatcher.lua ]' || _sm_rc=$?
 smoke_check "the Lua runtime arrived with the package" 0 "$_sm_rc"
