@@ -147,6 +147,7 @@ define Package/luci-app-fcc/install
 	$(INSTALL_DIR) $(1)/usr/share/luci-app-fcc
 	$(INSTALL_DATA) ./VERSION $(1)/usr/share/luci-app-fcc/VERSION
 	$(INSTALL_DATA) ./root/usr/share/luci-app-fcc/agents.conf $(1)/usr/share/luci-app-fcc/agents.conf
+	$(INSTALL_DATA) ./root/usr/share/luci-app-fcc/runtime.conf $(1)/usr/share/luci-app-fcc/runtime.conf
 
 	$(INSTALL_DIR) $(1)/www/luci-static/resources/fcc
 	$(INSTALL_DATA) ./htdocs/luci-static/resources/fcc/xterm.min.js $(1)/www/luci-static/resources/fcc/xterm.min.js

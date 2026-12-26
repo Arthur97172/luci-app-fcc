@@ -23,6 +23,17 @@
 # ---------------------------------------------------------------------------
 # Constants / defaults
 # ---------------------------------------------------------------------------
+# Shared runtime constants live in runtime.conf so the shell backend and the
+# ucode API layer read one source. The path is found relative to FCC_LIBDIR
+# when it is set (development trees and tests); the default resolves to
+# /usr/share/luci-app-fcc/runtime.conf on an installed router.
+_frc_conf="${FCC_RUNTIME_CONF:-${FCC_LIBDIR:-/usr/libexec/fcc}/../../share/luci-app-fcc/runtime.conf}"
+if [ -r "$_frc_conf" ]; then
+	. "$_frc_conf"
+fi
+unset _frc_conf
+
+# Fallbacks for a tree that sources common.sh without the installed conf file.
 FCC_AGENTS_CONF="${FCC_AGENTS_CONF:-/usr/share/luci-app-fcc/agents.conf}"
 FCC_VERSION_FILE="${FCC_VERSION_FILE:-/usr/share/luci-app-fcc/VERSION}"
 FCC_DEFAULT_BASE="${FCC_DEFAULT_BASE:-/opt}"
@@ -41,6 +52,16 @@ FCC_DEFAULT_BASE="${FCC_DEFAULT_BASE:-/opt}"
 # needed, on failure it has just been rolled back — so what normally lives here
 # between runs is nothing at all.
 FCC_DEFAULT_BACKUP="${FCC_DEFAULT_BACKUP:-/tmp/fcc}"
+FCC_LOCK_DIR="${FCC_LOCK_DIR:-/var/lock}"
+FCC_LOCK_FALLBACK_DIR="${FCC_LOCK_FALLBACK_DIR:-/tmp}"
+FCC_LOCK_STALE_SECS="${FCC_LOCK_STALE_SECS:-3600}"
+FCC_JOB_LOG_FALLBACK_DIR="${FCC_JOB_LOG_FALLBACK_DIR:-/tmp/fcc-logs}"
+if [ -z "${FCC_JOB_MARKER:-}" ]; then
+	FCC_JOB_MARKER='===== fcc job start '
+fi
+if [ -z "${FCC_JOB_NOTE_PREFIX:-}" ]; then
+	FCC_JOB_NOTE_PREFIX='--- fcc: '
+fi
 FCC_HZ="${FCC_HZ:-100}"                 # clock ticks per second (OpenWrt default)
 FCC_VERSION_CACHE_TTL="${FCC_VERSION_CACHE_TTL:-60}"
 FCC_SESSION_PREFIX="fcc-"
@@ -456,7 +477,7 @@ fcc_log() {
 	_lg_name="$1"; shift
 	_lg_dir="$(fcc_dir_logs)"
 	if ! mkdir -p "$_lg_dir" 2>/dev/null || [ ! -w "$_lg_dir" ]; then
-		_lg_dir="/tmp/fcc-logs"
+		_lg_dir="$FCC_JOB_LOG_FALLBACK_DIR"
 		mkdir -p "$_lg_dir" 2>/dev/null
 	fi
 	_lg_msg="$(printf '%s' "$*" | fcc_redact)"
@@ -1796,16 +1817,19 @@ fcc_valid_session() {
 # lock with no pid in it and for a pid that has since been handed to an
 # unrelated process.
 #
-# The controller asks the same question, both before it starts a job and again on
-# every poll while one runs (luci.fcc.util.FCC_LOCK_STALE_SECS, job_running), so
-# the number is named here and mirrored there. tests/test_lua.sh asserts the two
-# values agree and that the two *answers* agree for a lock of a given age — a
-# page that believed a different window than the backend would either offer to
-# start a job the backend will refuse, or show a dead job as still running.
-FCC_LOCK_STALE_SECS="${FCC_LOCK_STALE_SECS:-3600}"
+# FCC_LOCK_DIR / FCC_LOCK_FALLBACK_DIR / FCC_LOCK_STALE_SECS come from
+# runtime.conf, shared with ucode/fcc/jobs.uc, so the API adds no second copy of
+# the window below. tests/test_lua.sh asserts the two answers agree for a lock of
+# a given age — a page that believed a different window than the backend would
+# either offer to start a job the backend will refuse, or show a dead job as
+# still running.
 
 fcc_lock_dir() {
-	if [ -d /var/lock ] && [ -w /var/lock ]; then printf '/var/lock'; else printf '/tmp'; fi
+	if [ -d "$FCC_LOCK_DIR" ] && [ -w "$FCC_LOCK_DIR" ]; then
+		printf '%s' "$FCC_LOCK_DIR"
+	else
+		printf '%s' "$FCC_LOCK_FALLBACK_DIR"
+	fi
 }
 
 fcc_lock_age() {
