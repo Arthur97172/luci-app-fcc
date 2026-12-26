@@ -9,10 +9,10 @@
 # CSRF header, the origin, the session-name grammar, and POST for anything that
 # types.
 #
-# The CGI runs under a real Lua interpreter with luci.fcc.util and
-# luci.fcc.paths loaded from the working tree, and fake `ubus`/`tmux` programs
-# on the two environment overrides the backend already uses for this. Nothing
-# here needs a router, root, or a cross-compiler.
+# The CGI runs under a real ucode interpreter with fcc.* loaded from the working
+# tree, a fake `ubus` ucode module, and a fake `tmux` program on the environment
+# override the backend already uses for this. Nothing here needs a router, root,
+# or a cross-compiler.
 
 TESTS_NAME="term"
 
@@ -20,16 +20,19 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 . "$(dirname -- "$0")/lib.sh"
 
 CGI="$ROOT/root/www/cgi-bin/fcc-term"
+TERM_MOD="$ROOT/ucode/fcc/term.uc"
+LIBEXEC="$ROOT/root/usr/libexec/fcc"
 COMMON="$ROOT/htdocs/luci-static/resources/fcc/fcc-common.js"
 TERMINAL="$ROOT/htdocs/luci-static/resources/fcc/fcc-terminal.js"
 POPOUT="$ROOT/htdocs/luci-static/resources/fcc/fcc-popout.js"
 
-# 5.1 first: it is what LuCI on OpenWrt runs, and it is where io.popen's
-# close() returns the exit status the CGI reads.
-LUA=""
-for _tt_c in lua5.1 lua luajit; do
-	if command -v "$_tt_c" >/dev/null 2>&1; then LUA="$_tt_c"; break; fi
-done
+find_ucode() {
+	if [ -n "${UCODE:-}" ] && [ -x "$UCODE" ]; then printf '%s' "$UCODE"; return 0; fi
+	if command -v ucode >/dev/null 2>&1; then command -v ucode; return 0; fi
+	return 1
+}
+
+UCODE_BIN="$(find_ucode || true)"
 
 _t_sand=""
 
@@ -41,27 +44,44 @@ setup() {
 	[ -n "$_t_sand" ] && return 0
 	_t_sand="$(mktemp -d)"
 	trap 'rm -rf "$_t_sand"' EXIT INT TERM
-	mkdir -p "$_t_sand/bin" "$_t_sand/sessions" "$_t_sand/state"
+	mkdir -p "$_t_sand/bin" "$_t_sand/mod" "$_t_sand/sessions" "$_t_sand/state"
 
-	cat > "$_t_sand/bin/ubus" <<'UBUS'
-#!/bin/sh
-# Fake ubus: whose answer is controlled by the environment.
-[ "${FCC_TEST_AUTH:-live}" = "dead" ] && exit 1
-# An id of all f's is the one this fake does not know, so a test can hand the
-# CGI a dead id under one cookie and a live one under another.
-case "$4" in *ffffffff*) exit 1 ;; esac
-case "$3" in
-	get)    printf '{"token":"0123456789abcdef","username":"root"}\n' ;;
-	access)
-		case "${FCC_TEST_ACL:-root}" in
-			root)  printf '{"access-group":{"root":["read","write"]}}\n' ;;
-			fcc)   printf '{"access-group":{"luci-app-fcc":["read"]}}\n' ;;
-			other) printf '{"access-group":{"luci-app-other":["read"]}}\n' ;;
-			none)  printf '{"access-group":{}}\n' ;;
-			*)     printf '{}\n' ;;
-		esac ;;
-	*) exit 1 ;;
-esac
+	# Fake ubus as a ucode module: the CGI imports it as `ubus`. Its answers
+	# are controlled by the environment, just as the old fake executable was.
+	cat > "$_t_sand/mod/ubus.uc" <<'UBUS'
+export function connect(sock, timeout) {
+	if ((getenv("FCC_TEST_AUTH") || "live") == "dead")
+		return null;
+	return {
+		call: function(obj, method, data) {
+			let sid = data?.ubus_rpc_session || "";
+			// An id of all f's is the one this fake does not know, so a test
+			// can hand the CGI a dead id under one cookie and a live one under
+			// another.
+			if (match(sid, /ffffffff/))
+				return null;
+			if (obj == "session" && method == "get") {
+				if (getenv("FCC_TEST_AUTH") == "notoken")
+					return { values: { username: "root" } };
+				return { values: { token: "0123456789abcdef", username: "root" } };
+			}
+			if (obj == "session" && method == "access") {
+				let acl = getenv("FCC_TEST_ACL") || "root";
+				if (acl == "root")
+					return { "access-group": { "root": [ "read", "write" ] } };
+				if (acl == "fcc")
+					return { "access-group": { "luci-app-fcc": [ "read" ] } };
+				if (acl == "other")
+					return { "access-group": { "luci-app-other": [ "read" ] } };
+				if (acl == "none")
+					return { "access-group": {} };
+				return {};
+			}
+			return null;
+		},
+		disconnect: function() {}
+	};
+};
 UBUS
 
 	cat > "$_t_sand/bin/tmux" <<'TMUX'
@@ -72,6 +92,7 @@ case "$cmd" in
 	has-session)
 		[ -f "${FCC_TEST_STATE}/alive" ] ;;
 	send-keys)
+		[ -f "${FCC_TEST_STATE}/sendfail" ] && exit 1
 		seen=0; hex=""
 		for a in "$@"; do
 			case "$a" in
@@ -82,12 +103,24 @@ case "$cmd" in
 		done
 		printf '%s\n' "$hex" >> "${FCC_TEST_STATE}/sent" ;;
 	display-message)
-		printf '%s' "${FCC_TEST_PANE:-80x24x0x}" ;;
+		if [ -f "${FCC_TEST_STATE}/pane" ]; then
+			pane="$(cat "${FCC_TEST_STATE}/pane")"
+		else
+			pane="${FCC_TEST_PANE:-80x24x0x}"
+		fi
+		rest="${pane#*x}"; rest="${rest#*x}"
+		dead="${rest%%x*}"; code="${rest#*x}"
+		case "$*" in
+			*'#{pane_width}x#{pane_height}x#{pane_dead}x#{pane_dead_status}') printf '%s' "$pane" ;;
+			*'#{pane_dead_status}') printf '%s' "$code" ;;
+			*'#{pane_dead}') printf '%s' "$dead" ;;
+			*) printf '%s' "$pane" ;;
+		esac ;;
 	*) exit 1 ;;
 esac
 TMUX
 
-	chmod +x "$_t_sand/bin/ubus" "$_t_sand/bin/tmux"
+	chmod +x "$_t_sand/bin/tmux"
 
 	# Two agents is enough to tell "known" from "unknown".
 	printf 'dsh|DeepSeek Harness|fcc-dsh|1|130|180|dsh\nclaude|Claude Code|fcc-claude|1|140|180|claude\n' \
@@ -96,45 +129,6 @@ TMUX
 	: > "$_t_sand/sessions/fcc-dsh-001.out"
 	printf '0' > "$_t_sand/sessions/fcc-dsh-001.base"
 	: > "$_t_sand/state/alive"
-
-	# The modules, exactly as the working tree has them, with the two nixio
-	# functions this CGI uses. nanosleep really sleeps, so the long-poll test
-	# measures the loop rather than a spin.
-	cat > "$_t_sand/probe.lua" <<'LUA'
-local ROOT = assert(os.getenv("FCC_TEST_ROOT"))
-table.insert(package.loaders, 1, function(name)
-	local short = name:match("^luci%.fcc%.([a-z_]+)$")
-	if not short then return nil end
-	local fh = io.open(ROOT .. "/luasrc/fcc/" .. short .. ".lua", "r")
-	if not fh then return nil end
-	local src = fh:read("*a"); fh:close()
-	return assert(loadstring(src, "@" .. short))
-end)
-package.preload["nixio"] = function()
-	return {
-		nanosleep = function(sec, nsec)
-			os.execute(string.format("sleep %.3f", sec + nsec / 1000000000))
-		end
-	}
-end
-package.preload["nixio.fs"] = function()
-	return {
-		access = function(p)
-			local fh = io.open(p, "rb")
-			if fh then fh:close(); return true end
-			return nil
-		end,
-		stat = function(p)
-			local fh = io.open(p, "rb")
-			if not fh then return nil end
-			local size = fh:seek("end"); fh:close()
-			return { size = size, type = "reg" }
-		end
-	}
-end
-local chunk = assert(loadfile(ROOT .. "/root/www/cgi-bin/fcc-term"))
-chunk()
-LUA
 }
 
 # ---------------------------------------------------------------------------
@@ -160,6 +154,7 @@ t_reset() {
 	_tt_host="192.168.10.1"
 	_tt_cookie="sysauth_https=0123456789abcdef0123456789abcdef"
 	_tt_pane="80x24x0x"
+	rm -f "$_t_sand/state/pane" "$_t_sand/state/sendfail"
 }
 
 term_run() { # term_run [request body]
@@ -167,8 +162,8 @@ term_run() { # term_run [request body]
 	_tt_body="${1-}"
 	: > "$_t_sand/state/sent"
 	printf '%s' "$_tt_body" | env \
-		FCC_TEST_ROOT="$ROOT" \
-		FCC_UBUS="$_t_sand/bin/ubus" \
+		FCC_LIBEXEC="$LIBEXEC" \
+		FCC_RUNTIME_CONF="$ROOT/root/usr/share/luci-app-fcc/runtime.conf" \
 		FCC_TMUX="$_t_sand/bin/tmux" \
 		FCC_AGENTS_CONF="$_t_sand/agents.conf" \
 		FCC_SESSIONS_DIR="$_t_sand/sessions" \
@@ -183,7 +178,8 @@ term_run() { # term_run [request body]
 		HTTP_ORIGIN="$_tt_origin" \
 		HTTP_REFERER="$_tt_referer" \
 		HTTP_HOST="$_tt_host" \
-		"$LUA" "$_t_sand/probe.lua" > "$_t_sand/resp" 2>"$_t_sand/err"
+		"${UCODE_BIN:-ucode}" -L "$ROOT/ucode" -L "$_t_sand/mod" "$CGI" \
+		> "$_t_sand/resp" 2>"$_t_sand/err"
 }
 
 status_of() { sed -n '1p' "$_t_sand/resp" | tr -d '\r'; }
@@ -200,6 +196,10 @@ assert_status() { # assert_status <expected> <what>
 # ---------------------------------------------------------------------------
 # Output
 # ---------------------------------------------------------------------------
+
+test_ucode_is_available() {
+	assert_ok "ucode is on PATH or in UCODE" test -n "$UCODE_BIN"
+}
 
 test_output_returns_the_stream() {
 	t_reset
@@ -274,6 +274,25 @@ test_output_reports_a_dead_pane() {
 	assert_contains "$_tt_b" '"rows":24' "the pane's grid comes with the answer"
 }
 
+test_output_reports_a_pane_exit_during_a_wait() {
+	t_reset
+	setup
+	# The pane dies while the long poll is waiting. Real tmux with
+	# remain-on-exit still answers has-session, so the alive check has to see
+	# the dead pane; the CGI notices, rechecks, and reports the exit status.
+	( sleep 0.2; printf '90x30x1x7' > "$_t_sand/state/pane" ) &
+	_tt_qs="action=output&name=fcc-dsh-001&offset=0&wait=2"
+	term_run
+	wait
+	assert_status "200 OK" "a pane exit during a wait is still an answer"
+	_tt_b="$(body)"
+	assert_contains "$_tt_b" '"alive":false' "the dead pane is reported"
+	assert_contains "$_tt_b" '"eof":true' "the stream has ended"
+	assert_contains "$_tt_b" '"exit_code":7' "the exit status is refreshed"
+	assert_contains "$_tt_b" '"cols":90' "the refreshed grid width is passed on"
+	assert_contains "$_tt_b" '"rows":30' "the refreshed grid height is passed on"
+}
+
 test_output_refuses_bad_session_names() {
 	t_reset
 	setup
@@ -338,6 +357,20 @@ test_input_refuses_malformed_hex() {
 
 	# Nothing above may have reached tmux.
 	assert_eq "" "$(cat "$_t_sand/state/sent")" "refused input never reaches tmux"
+}
+
+test_input_reports_a_missing_session() {
+	t_reset
+	setup
+	_tt_method="POST"
+	_tt_qs="action=input"
+	_tt_origin="http://192.168.10.1"
+	: > "$_t_sand/state/sendfail"
+	term_run "name=fcc-dsh-001&data=6c73"
+	assert_status "409 Conflict" "tmux refusing the send is reported as a missing session"
+	_tt_b="$(body)"
+	assert_contains "$_tt_b" '"error"' "the refusal carries an error"
+	assert_contains "$_tt_b" 'session not found' "and names the missing session"
 }
 
 # ---------------------------------------------------------------------------
@@ -410,6 +443,10 @@ test_requires_a_live_session() {
 	_tt_auth="dead"
 	term_run
 	assert_status "403 Forbidden" "a session ubus does not know is refused"
+
+	_tt_auth="notoken"
+	term_run
+	assert_status "403 Forbidden" "a session that never completed the LuCI login token check is refused"
 }
 
 test_access_group_must_include_this_app() {
@@ -655,9 +692,18 @@ test_console_has_no_where_line() {
 
 test_cgi_quotes_its_argv() {
 	_tt_src="$(cat "$CGI")"
+	_tt_term="$(cat "$TERM_MOD")"
 	assert_not_contains "$_tt_src" "os.execute" "the CGI never builds a shell command"
-	assert_not_contains "$_tt_src" "io.popen" "the CGI runs programs through util.exec_argv only"
-	assert_contains "$_tt_src" "util.exec_argv" "and that is what it uses"
+	assert_not_contains "$_tt_src" "io.popen" "the CGI runs programs through fcc.exec only"
+	assert_contains "$_tt_src" "import * as term from 'fcc.term';" \
+		"the CGI imports the ucode terminal module"
+	assert_contains "$_tt_src" "term.main();" "and calls its main entry point"
+	assert_not_contains "$_tt_term" "fs.popen" \
+		"the terminal module itself never starts a shell stream"
+	assert_contains "$_tt_term" "exec.stream_start" \
+		"the pane query goes through the quoted exec helper"
+	assert_contains "$_tt_term" "exec.run_argv" \
+		"and input goes through the quoted exec helper"
 }
 
 tests_main

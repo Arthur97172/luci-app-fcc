@@ -341,8 +341,10 @@ test_terminal_long_polls() {
 	assert_contains "$_ts_sh" '[ "$_ou_wait" -le 25 ] || _ou_wait=25' \
 		"the backend caps the long-poll wait"
 	# The fast CGI is the other place a wait can be granted; the same cap.
-	assert_contains "$(cat "$ROOT/root/www/cgi-bin/fcc-term")" "WAIT_MAX = 25" \
+	assert_contains "$(cat "$ROOT/ucode/fcc/term.uc")" "WAIT_MAX = 25" \
 		"the fast transport caps the long-poll wait at the same 25 s"
+	assert_contains "$(cat "$ROOT/root/www/cgi-bin/fcc-term")" "fcc.term" \
+		"the CGI delegates to the ucode terminal module"
 }
 
 test_no_persistent_daemon() {
@@ -394,8 +396,13 @@ test_fast_transport_guards() {
 	# the dispatcher's protections apply to it unless it repeats them itself.
 	# Each assertion below is one of those protections.
 	_ts_cgi="$ROOT/root/www/cgi-bin/fcc-term"
+	_ts_term="$ROOT/ucode/fcc/term.uc"
 	assert_file "$_ts_cgi"
-	_ts_src="$(cat "$_ts_cgi")"
+	assert_file "$_ts_term"
+	_ts_cgi_src="$(cat "$_ts_cgi")"
+	_ts_src="$(cat "$_ts_term")"
+	assert_contains "$_ts_cgi_src" "import * as term from 'fcc.term';" \
+		"the CGI keeps its logic in the ucode terminal module"
 
 	assert_contains "$_ts_src" 'HTTP_ORIGIN' \
 		"it checks the Origin the browser states"
@@ -403,23 +410,25 @@ test_fast_transport_guards() {
 		"and falls back to the Referer when a browser sends no Origin"
 	assert_contains "$_ts_src" '"session", "get"' \
 		"it proves the cookie against ubus, as the dispatcher does"
-	assert_contains "$_ts_src" '"luci%-app%-fcc"' \
+	assert_contains "$_ts_src" 'type(got.values.token) == "string"' \
+		"and requires the live-login token LuCI stores in session values"
+	assert_contains "$_ts_src" '"luci-app-fcc"' \
 		"and requires this package's access group"
-	assert_contains "$_ts_src" 'util.valid_session' \
+	assert_contains "$_ts_src" 'validate.valid_session' \
 		"it validates the session name"
 	assert_contains "$_ts_src" '"this action requires POST"' \
 		"typing is refused over GET"
-	assert_contains "$_ts_src" 'origin_state() ~= true' \
+	assert_contains "$_ts_src" 'origin_state() !== true' \
 		"and a POST with no stated origin fails closed"
-	assert_contains "$_ts_src" 'hex:find("[^0-9A-Fa-f]")' \
+	assert_contains "$_ts_src" 'match(hex, /[^0-9A-Fa-f]/)' \
 		"keystrokes are hex, and nothing else"
 
 	# The session id reaches this endpoint as a copy of LuCI's cookie, because
 	# LuCI scopes its own to /cgi-bin/luci. The copy has to be as strict as the
 	# original, and it has to be the only path it travels.
-	assert_contains "$_ts_src" 'found.fcc_term or found.sysauth_https' \
+	assert_contains "$_ts_src" 'if (found.fcc_term != null)' \
 		"it reads the republished session cookie"
-	assert_contains "$_ts_src" 'sid:match("[^0-9A-Fa-f]")' \
+	assert_contains "$_ts_src" 'match(sid, /[^0-9A-Fa-f]/)' \
 		"and refuses a session id that is not plain hex"
 	_ts_ctrl="$(cat "$CTRL")"
 	assert_contains "$_ts_ctrl" 'if (page == "console" || page == "popout")' \

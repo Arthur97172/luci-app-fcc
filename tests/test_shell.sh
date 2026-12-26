@@ -210,7 +210,9 @@ test_backend_scripts_are_strict() {
 	# change the shell options of whatever sourced it.
 	_ts_bad=""
 	for _ts_f in "$ROOT"/root/usr/libexec/fcc/*.sh; do
-		[ "$(basename "$_ts_f")" = "common.sh" ] && continue
+		case "$(basename "$_ts_f")" in
+			common.sh|session-lib.sh) continue ;; # sourced, never run on its own
+		esac
 		grep -q '^set -u' "$_ts_f" || _ts_bad="$_ts_bad $(basename "$_ts_f")"
 	done
 	assert_eq "" "$(printf '%s' "$_ts_bad" | sed 's/^ //')" "every executed backend script sets -u"
@@ -223,15 +225,27 @@ test_common_is_sourceable() {
 		"common.sh sets no shell options"
 }
 
+test_session_lib_is_sourceable() {
+	# The shared session helper is sourced by session.sh and session-term.sh;
+	# it must likewise leave the caller's shell options alone.
+	assert_eq "0" "$(grep -c '^set -' "$ROOT/root/usr/libexec/fcc/session-lib.sh")" \
+		"session-lib.sh sets no shell options"
+	assert_contains "$(cat "$ROOT/root/usr/libexec/fcc/session.sh")" \
+		'session-lib.sh' "session.sh sources the shared session helpers"
+}
+
 test_backend_scripts_source_common() {
 	_ts_bad=""
 	for _ts_f in "$ROOT"/root/usr/libexec/fcc/*.sh; do
 		case "$(basename "$_ts_f")" in
-			common.sh) continue ;;        # sourced, never run on its own
+			common.sh|session-lib.sh) continue ;; # sourced, never run on its own
 			# Started by procd with the log path and the server command as
 			# arguments; nothing drives it from the controller, so it has
 			# neither a ${1:-} contract nor any use for the helpers.
 			server-run.sh) continue ;;
+			# The fast terminal helper shares session-lib.sh instead of
+			# common.sh, so it stays small on the per-keystroke path.
+			session-term.sh) continue ;;
 		esac
 		grep -q 'FCC_LIBDIR:-/usr/libexec/fcc}/common.sh' "$_ts_f" \
 			|| _ts_bad="$_ts_bad $(basename "$_ts_f")"
@@ -247,7 +261,7 @@ test_backend_scripts_read_arguments() {
 	_ts_bad=""
 	for _ts_f in "$ROOT"/root/usr/libexec/fcc/*.sh; do
 		case "$(basename "$_ts_f")" in
-			common.sh) continue ;;        # sourced, never run on its own
+			common.sh|session-lib.sh) continue ;; # sourced, never run on its own
 			# Started by procd with the log path and the server command as
 			# arguments; nothing drives it from the controller, so it has
 			# neither a ${1:-} contract nor any use for the helpers.
@@ -260,7 +274,7 @@ test_backend_scripts_read_arguments() {
 
 test_multi_command_scripts_dispatch() {
 	_ts_bad=""
-	for _ts_f in agent session install update; do
+	for _ts_f in agent session session-term install update; do
 		grep -q '^case "\${1:-}" in' "$ROOT/root/usr/libexec/fcc/$_ts_f.sh" \
 			|| _ts_bad="$_ts_bad $_ts_f.sh"
 	done
@@ -608,6 +622,155 @@ test_service_apply_rejects_invalid_arguments() {
 	assert_eq "1" "$_ts_rc" "invalid bind exits 1"
 	assert_eq "" "$_ts_calls" "invalid bind runs no commands"
 	ts_lab_rm
+}
+
+# ---------------------------------------------------------------------------
+# Session fast transport: session-lib.sh and session-term.sh
+# ---------------------------------------------------------------------------
+
+ts_st_lab_make() {
+	_ts_st_td="$(mktemp -d)"
+	mkdir -p "$_ts_st_td/bin" "$_ts_st_td/sessions"
+	cat > "$_ts_st_td/bin/tmux" <<'TMUX'
+#!/bin/sh
+case "$1" in
+	has-session) exit "${ST_HAS:-0}" ;;
+	display-message)
+		_pane="${ST_PANE:-101x33x0x}"
+		_rest="${_pane#*x}"; _rest="${_rest#*x}"
+		_dead="${_rest%%x*}"; _code="${_rest#*x}"
+		case "$*" in
+			*'#{pane_width}x#{pane_height}x#{pane_dead}x#{pane_dead_status}') printf '%s' "$_pane" ;;
+			*'#{pane_dead_status}') printf '%s' "$_code" ;;
+			*'#{pane_dead}') printf '%s' "$_dead" ;;
+			*) printf '%s' "$_pane" ;;
+		esac ;;
+	send-keys)
+		[ "${ST_SENDFAIL:-0}" = "1" ] && exit 1
+		shift
+		printf '%s\n' "$*" >> "$ST_LOG"
+		;;
+	*) exit 1 ;;
+esac
+TMUX
+	chmod +x "$_ts_st_td/bin/tmux"
+	: > "$_ts_st_td/sent"
+}
+
+ts_st_lab_rm() { rm -rf "$_ts_st_td"; }
+
+ts_st_run() {
+	env FCC_LIBEXEC="$ROOT/root/usr/libexec/fcc" \
+		FCC_TMUX="$_ts_st_td/bin/tmux" \
+		FCC_SESSIONS_DIR="$_ts_st_td/sessions" \
+		ST_LOG="$_ts_st_td/sent" \
+		"$ROOT/root/usr/libexec/fcc/session-term.sh" "$@"
+}
+
+test_session_term_pane_reports_state_and_prepares_scratch() {
+	ts_st_lab_make
+	ST_PANE="101x33x1x9"
+	export ST_PANE
+	_ts_st_out="$(ts_st_run pane fcc-dsh-001 2>"$_ts_st_td/err")"
+	_ts_st_rc=$?
+	unset ST_PANE
+	assert_eq "0" "$_ts_st_rc" "pane exits 0"
+	assert_contains "$_ts_st_out" '{"ok":true}' "pane prints the ready record first"
+	assert_contains "$_ts_st_out" '"cols":101' "pane reports its grid width"
+	assert_contains "$_ts_st_out" '"rows":33' "pane reports its grid height"
+	assert_contains "$_ts_st_out" '"alive":false' "pane reports a dead pane as dead"
+	assert_contains "$_ts_st_out" '"exit_code":9' "pane reports the exit status"
+	assert_file "$_ts_st_td/sessions/fcc-dsh-001.out"
+	assert_file "$_ts_st_td/sessions/fcc-dsh-001.base"
+	assert_eq "0" "$(cat "$_ts_st_td/sessions/fcc-dsh-001.base")" \
+		"a new session starts with base offset zero"
+
+	_ts_st_out="$(ts_st_run recheck fcc-dsh-001 2>/dev/null)"
+	assert_contains "$_ts_st_out" '"cols":101' "recheck prints only the pane record"
+	assert_not_contains "$_ts_st_out" '"ok":true' "recheck has no ready line"
+
+	_ts_st_out="$(ts_st_run alive fcc-dsh-001 2>/dev/null)"
+	assert_eq "0" "$?" "alive returns 0 while tmux knows the session"
+
+	ST_PANE="101x33x1x9"
+	export ST_PANE
+	_ts_st_out="$(ts_st_run alive fcc-dsh-001 2>/dev/null)"
+	_ts_st_rc=$?
+	unset ST_PANE
+	assert_eq "1" "$_ts_st_rc" \
+		"alive returns 1 for a dead pane retained by remain-on-exit"
+	ST_HAS=1
+	export ST_HAS
+	_ts_st_out="$(ts_st_run alive fcc-dsh-001 2>/dev/null)"
+	_ts_st_rc=$?
+	unset ST_HAS
+	assert_eq "1" "$_ts_st_rc" "alive returns 1 when the session is gone"
+
+	_ts_st_out="$(ts_st_run pane 'fcc-dsh-001;rm' 2>/dev/null)"
+	assert_eq "2" "$?" "pane rejects a bad session name with status 2"
+	assert_contains "$_ts_st_out" 'invalid session' "pane names the rejected session"
+	ts_st_lab_rm
+}
+
+test_session_term_input_forwards_hex_to_tmux() {
+	ts_st_lab_make
+	_ts_st_out="$(ts_st_run input fcc-dsh-001 6c73 2>/dev/null)"
+	assert_eq "0" "$?" "input exits 0"
+	assert_eq '{"ok":true}' "$_ts_st_out" "input acknowledges valid bytes"
+	assert_eq "-t fcc-dsh-001 -H 6c 73" "$(cat "$_ts_st_td/sent")" \
+		"tmux receives one hex byte per argument"
+
+	: > "$_ts_st_td/sent"
+	_ts_st_out="$(ts_st_run input fcc-dsh-001 68 69 2>/dev/null)"
+	assert_eq "0" "$?" "space-separated hex is accepted"
+	assert_eq "-t fcc-dsh-001 -H 68 69" "$(cat "$_ts_st_td/sent")" \
+		"space-separated hex reaches tmux unchanged"
+
+	: > "$_ts_st_td/sent"
+	_ts_st_out="$(ts_st_run input fcc-dsh-001 6 2>/dev/null)"
+	assert_eq "2" "$?" "odd-length hex is rejected with status 2"
+	assert_contains "$_ts_st_out" 'invalid input encoding' "odd-length hex names the encoding"
+	_ts_st_out="$(ts_st_run input fcc-dsh-001 zz 2>/dev/null)"
+	assert_eq "2" "$?" "non-hex data is rejected with status 2"
+	assert_eq "" "$(cat "$_ts_st_td/sent")" "rejected bytes never reach tmux"
+
+	ST_SENDFAIL=1
+	export ST_SENDFAIL
+	_ts_st_out="$(ts_st_run input fcc-dsh-001 6c73 2>/dev/null)"
+	_ts_st_rc=$?
+	unset ST_SENDFAIL
+	assert_eq "1" "$_ts_st_rc" "a tmux send failure exits 1"
+	assert_contains "$_ts_st_out" 'session not found' "a send failure reports the missing session"
+	_ts_st_out="$(ts_st_run input 'fcc-nope-001;x' 41 2>/dev/null)"
+	assert_eq "2" "$?" "input rejects a bad session name with status 2"
+	assert_contains "$_ts_st_out" 'invalid session' "input names the rejected session"
+	ts_st_lab_rm
+}
+
+test_session_term_trim_keeps_the_scrollback_inode() {
+	ts_st_lab_make
+	_ts_st_f="$_ts_st_td/sessions/fcc-dsh-001.out"
+	head -c 4194305 /dev/zero | tr '\0' 'a' > "$_ts_st_f"
+	printf '0' > "$_ts_st_td/sessions/fcc-dsh-001.base"
+	_ts_st_ino_before="$(ls -i "$_ts_st_f" | awk '{print $1}')"
+	ST_PANE="80x24x0x"
+	export ST_PANE
+	ts_st_run pane fcc-dsh-001 >/dev/null 2>&1
+	unset ST_PANE
+	_ts_st_ino_after="$(ls -i "$_ts_st_f" | awk '{print $1}')"
+	assert_eq "$_ts_st_ino_before" "$_ts_st_ino_after" \
+		"trimming keeps the scrollback inode"
+	assert_eq "1048576" "$(wc -c < "$_ts_st_f" | tr -d ' ')" \
+		"the scrollback is cut to the trim target"
+	assert_eq "3145729" "$(cat "$_ts_st_td/sessions/fcc-dsh-001.base")" \
+		"the base advances by exactly the dropped bytes"
+	# pipe-pane's open append stream still reaches the visible file.
+	printf 'ZZ' >> "$_ts_st_f"
+	assert_eq "1048578" "$(wc -c < "$_ts_st_f" | tr -d ' ')" \
+		"bytes appended after trimming land in the same file"
+	assert_eq "ZZ" "$(tail -c 2 "$_ts_st_f")" \
+		"and their content is visible at the end"
+	ts_st_lab_rm
 }
 
 tests_main

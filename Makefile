@@ -69,8 +69,8 @@ define Package/luci-app-fcc
   # The Admin reverse proxy is ucode (ucode/fcc/proxy.uc) over the socket API,
   # so it needs no Lua HTTP client and no luci-compat bridge. The socket and
   # ubus/UCI modules are named explicitly instead of being inherited implicitly.
-  # luci-lua-runtime is still needed by the fast console CGI (fcc-term) and its
-  # three Lua helper modules until Phase 5 migrates it to ucode.
+  # luci-lua-runtime is still needed by the legacy Lua views/controller until
+  # Phase 6 deletes them; the fast console CGI is ucode now.
   DEPENDS:=+luci-base +luci-lua-runtime +ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-ubus +ucode-mod-uloop +ucode-mod-socket +curl +ca-bundle +tmux
   PKGARCH:=all
   URL:=https://github.com/Arthur97172/luci-app-fcc
@@ -111,6 +111,8 @@ define Package/luci-app-fcc/install
 	$(INSTALL_BIN) ./root/usr/libexec/fcc/status.sh $(1)/usr/libexec/fcc/status.sh
 	$(INSTALL_BIN) ./root/usr/libexec/fcc/agent.sh $(1)/usr/libexec/fcc/agent.sh
 	$(INSTALL_BIN) ./root/usr/libexec/fcc/session.sh $(1)/usr/libexec/fcc/session.sh
+	$(INSTALL_BIN) ./root/usr/libexec/fcc/session-lib.sh $(1)/usr/libexec/fcc/session-lib.sh
+	$(INSTALL_BIN) ./root/usr/libexec/fcc/session-term.sh $(1)/usr/libexec/fcc/session-term.sh
 	$(INSTALL_BIN) ./root/usr/libexec/fcc/install.sh $(1)/usr/libexec/fcc/install.sh
 	$(INSTALL_BIN) ./root/usr/libexec/fcc/update.sh $(1)/usr/libexec/fcc/update.sh
 	$(INSTALL_BIN) ./root/usr/libexec/fcc/doctor.sh $(1)/usr/libexec/fcc/doctor.sh
@@ -143,6 +145,7 @@ define Package/luci-app-fcc/install
 	$(INSTALL_DATA) ./ucode/fcc/proxy.uc $(1)/usr/share/ucode/fcc/proxy.uc
 	$(INSTALL_DATA) ./ucode/fcc/server.uc $(1)/usr/share/ucode/fcc/server.uc
 	$(INSTALL_DATA) ./ucode/fcc/sessions.uc $(1)/usr/share/ucode/fcc/sessions.uc
+	$(INSTALL_DATA) ./ucode/fcc/term.uc $(1)/usr/share/ucode/fcc/term.uc
 	$(INSTALL_DATA) ./ucode/fcc/validate.uc $(1)/usr/share/ucode/fcc/validate.uc
 	$(INSTALL_DIR) $(1)/usr/share/ucode/luci/controller
 	$(INSTALL_DATA) ./ucode/controller/fcc.uc $(1)/usr/share/ucode/luci/controller/fcc.uc
@@ -155,9 +158,9 @@ define Package/luci-app-fcc/install
 	$(INSTALL_DIR) $(1)/usr/share/luci/menu.d
 	$(INSTALL_DATA) ./root/usr/share/luci/menu.d/luci-app-fcc.json $(1)/usr/share/luci/menu.d/luci-app-fcc.json
 
-	# Lua modules that are still in use: the fast console CGI and its helpers
-	# (until Phase 5 migrates that transport to ucode). luasrc/ maps onto
-	# /usr/lib/lua/luci/, so require("luci.fcc.<name>") needs this exact path.
+	# Legacy Lua helpers still in use by the legacy Lua views/controller until
+	# Phase 6 deletes them. luasrc/ maps onto /usr/lib/lua/luci/, so
+	# require("luci.fcc.<name>") needs this exact path.
 	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/fcc
 	$(INSTALL_DATA) ./luasrc/fcc/agents.lua $(1)/usr/lib/lua/luci/fcc/agents.lua
 	$(INSTALL_DATA) ./luasrc/fcc/paths.lua $(1)/usr/lib/lua/luci/fcc/paths.lua

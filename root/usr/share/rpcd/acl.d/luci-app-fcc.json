@@ -23,6 +23,7 @@
 				"/usr/libexec/fcc/doctor.sh": [ "exec" ],
 				"/usr/libexec/fcc/agent.sh": [ "exec" ],
 				"/usr/libexec/fcc/session.sh": [ "exec" ],
+				"/usr/libexec/fcc/session-term.sh": [ "exec" ],
 				"/usr/libexec/fcc/install.sh": [ "exec" ],
 				"/usr/libexec/fcc/update.sh": [ "exec" ],
 				"/usr/libexec/fcc/firewall.sh": [ "exec" ],

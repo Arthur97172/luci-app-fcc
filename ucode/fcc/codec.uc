@@ -9,19 +9,10 @@ const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 export function base64_encode(data) {
 	if (type(data) != "string")
 		return "";
-	let out = "";
-	let n = length(data);
-	for (let i = 0; i < n; i += 3) {
-		let a = ord(substr(data, i, 1));
-		let b = i + 1 < n ? ord(substr(data, i + 1, 1)) : null;
-		let c = i + 2 < n ? ord(substr(data, i + 2, 1)) : null;
-		let v = (a << 16) | ((b != null ? b : 0) << 8) | (c != null ? c : 0);
-		out += substr(B64, (v >> 18) & 63, 1);
-		out += substr(B64, (v >> 12) & 63, 1);
-		out += b != null ? substr(B64, (v >> 6) & 63, 1) : "=";
-		out += c != null ? substr(B64, v & 63, 1) : "=";
-	}
-	return out;
+	// ucode's built-in encoder is linear and operates on bytes. Building the
+	// result three bytes at a time with string appends is quadratic in a
+	// multi-megabyte scrollback poll and stalls the CGI for minutes.
+	return b64enc(data);
 };
 
 export function base64_decode(s) {

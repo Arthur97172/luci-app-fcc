@@ -196,7 +196,7 @@ if [ -z "$lua_bin" ]; then
 	note "no Lua interpreter available — syntax not checked"
 else
 	luabad=""
-	for f in luasrc/controller/fcc.lua luasrc/fcc/*.lua root/www/cgi-bin/fcc-term; do
+	for f in luasrc/controller/fcc.lua luasrc/fcc/*.lua; do
 		[ -f "$f" ] || continue
 		case "$lua_bin" in
 			luac*) luac -p "$f" 2>/dev/null || luabad="$luabad $f" ;;

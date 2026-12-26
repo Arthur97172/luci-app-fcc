@@ -34,6 +34,7 @@
 
 set -u
 . "${FCC_LIBDIR:-/usr/libexec/fcc}/common.sh"
+. "${FCC_LIBDIR:-${FCC_LIBEXEC:-/usr/libexec/fcc}}/session-lib.sh"
 
 ROOT="$(fcc_root)"
 SESSDIR="$(fcc_dir_sessions)"
@@ -51,47 +52,9 @@ require_tmux() {
 	command -v tmux >/dev/null 2>&1 || { fcc_die "tmux is required for the Web Console"; return 1; }
 }
 
-out_file()  { printf '%s/%s.out'  "$SESSDIR" "$1"; }
-base_file() { printf '%s/%s.base' "$SESSDIR" "$1"; }
-# Which machine the session's agent runs on: `local`, or `lan` for a pane that
-# is an ssh client to the machine the Configuration tab points at. Written once
-# when the session is created, because the target can change afterwards while
-# the session keeps running where it started — the tab badge has to describe
-# the session, not the page's current setting.
-target_file() { printf '%s/%s.target' "$SESSDIR" "$1"; }
-# A pending close armed by the standalone browser window, and the counter that
-# tells a closed window apart from a reloaded one. See cmd_close_later().
-closing_file() { printf '%s/%s.closing' "$SESSDIR" "$1"; }
-gen_file()     { printf '%s/%s.gen'     "$SESSDIR" "$1"; }
-
-session_exists() {
-	tmux has-session -t "$1" 2>/dev/null
-}
-
-# A session whose pane process has exited. Sessions are created with
-# remain-on-exit on, so tmux keeps the dead pane instead of destroying the
-# session outright: that is the only way to answer section 74's "Exit code: N"
-# after the agent has already gone. cmd_cleanup() is what eventually reaps them.
-session_dead() {
-	[ "$(tmux display-message -p -t "$1" '#{pane_dead}' 2>/dev/null)" = "1" ]
-}
-
-# The dead pane's exit status, or nothing when tmux cannot report one (an older
-# tmux without pane_dead_status, or a session that is still alive). Reporting no
-# code is better than reporting a wrong one.
-session_exit_code() {
-	_sxc_v="$(tmux display-message -p -t "$1" '#{pane_dead_status}' 2>/dev/null)"
-	case "$_sxc_v" in ''|*[!0-9]*) return 1 ;; esac
-	printf '%s' "$_sxc_v"
-}
-
-# True while the pane's process is still running: the session exists and the
-# pane is not dead.
-session_live() {
-	session_exists "$1" || return 1
-	session_dead "$1" && return 1
-	return 0
-}
+# Path helpers (out_file, base_file, target_file, closing_file, gen_file) and
+# the tmux/session predicates now live in session-lib.sh, shared with the
+# fast transport's session-term.sh.
 
 # Environment shared by every agent session so it matches the install layout.
 #
@@ -353,22 +316,6 @@ cmd_list() {
 	printf '\n]\n'
 }
 
-# Trim the scrollback file when it grows too large, advancing the base offset so
-# absolute offsets stay meaningful for connected clients.
-maybe_trim() {
-	_mt_name="$1"
-	_mt_f="$(out_file "$_mt_name")"; _mt_b="$(base_file "$_mt_name")"
-	[ -r "$_mt_f" ] || return 0
-	_mt_sz="$(wc -c < "$_mt_f" 2>/dev/null | tr -d ' ')"
-	case "$_mt_sz" in ''|*[!0-9]*) return 0 ;; esac
-	[ "$_mt_sz" -le "$MAX_OUT_BYTES" ] && return 0
-	_mt_base="$(cat "$_mt_b" 2>/dev/null || echo 0)"
-	case "$_mt_base" in ''|*[!0-9]*) _mt_base=0 ;; esac
-	_mt_drop=$(( _mt_sz - TRIM_TO_BYTES ))
-	tail -c "$TRIM_TO_BYTES" "$_mt_f" > "$_mt_f.tmp" 2>/dev/null && mv "$_mt_f.tmp" "$_mt_f"
-	printf '%s' "$(( _mt_base + _mt_drop ))" > "$_mt_b"
-}
-
 cmd_output() {
 	# session.sh output <name> [abs-offset] [wait-seconds]
 	require_tmux || return 1
@@ -491,9 +438,9 @@ cmd_input() {
 	# Only hex digits and spaces are accepted.
 	case "$_in_hex" in *[!0-9a-fA-F\ ]*) fcc_die "invalid input encoding"; return 2 ;; esac
 	[ -n "$_in_hex" ] || return 0
-	# send-keys -H takes one hex byte per argument.
-	# shellcheck disable=SC2086
-	tmux send-keys -t "$_in_name" -H $_in_hex 2>/dev/null
+	# send-keys -H takes one hex byte per argument; the shared helper splits
+	# contiguous or space-separated words into byte pairs without forking.
+	session_send_hex "$_in_name" "$_in_hex"
 }
 
 cmd_resize() {

@@ -48,6 +48,50 @@ export function exec_start(cmd, args) {
 	}
 };
 
+// Start a program and read its raw stdout as a stream, without the exit-status
+// wrapper exec_start() appends. Used by the terminal fast transport, whose
+// shell helper announces readiness on its first line and prints a JSON record
+// on its second while the caller overlaps its own wait with the helper's work.
+export function stream_start(cmd, args) {
+	let line = build_command(cmd, args) + " 2>/dev/null";
+	try {
+		return fs.popen(line, "r");
+	}
+	catch (e) {
+		return null;
+	}
+};
+
+export function stream_read_line(fh) {
+	if (fh == null)
+		return null;
+	let line = null;
+	try {
+		line = fh.read("line");
+	}
+	catch (e) {
+		return null;
+	}
+	if (line == null)
+		return null;
+	if (length(line) > 0 && substr(line, length(line) - 1, 1) == "\n")
+		line = substr(line, 0, length(line) - 1);
+	if (length(line) > 0 && substr(line, length(line) - 1, 1) == "\r")
+		line = substr(line, 0, length(line) - 1);
+	return line;
+};
+
+export function stream_close(fh) {
+	if (fh == null)
+		return -1;
+	try {
+		return fh.close();
+	}
+	catch (e) {
+		return -1;
+	}
+};
+
 export function exec_wait(fh) {
 	if (fh == null)
 		return { output: "", code: 127 };
