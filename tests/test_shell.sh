@@ -321,4 +321,293 @@ test_no_wan_bind_default() {
 	assert_eq "" "$_ts_hits" "no bind default is a wildcard address"
 }
 
+# ---------------------------------------------------------------------------
+# Server and service policy scripts
+#
+# These run the real backend scripts with fake init.d, remote.sh, session.sh
+# and firewall.sh, recording every argv. That is how the one-server rule and
+# the apply branches are checked without touching a router.
+# ---------------------------------------------------------------------------
+
+ts_lab_make() {
+	_ts_lab="$(mktemp -d)"
+	_ts_lib="$_ts_lab/lib"
+	_ts_ans="$_ts_lab/answers"
+	_ts_log="$_ts_lab/calls.log"
+	_ts_init="$_ts_lab/init-fcc"
+	mkdir -p "$_ts_lib" "$_ts_ans"
+	cp "$ROOT/root/usr/libexec/fcc/common.sh" "$_ts_lib/common.sh"
+	: > "$_ts_log"
+
+	cat > "$_ts_init" <<'EOF'
+#!/bin/sh
+printf 'init %s\n' "$*" >> "$FCC_TEST_LOG"
+_ans="$FCC_TEST_ANSWER_DIR/init-exit"
+if [ -f "$_ans" ]; then
+	exit "$(cat "$_ans")"
+fi
+exit 0
+EOF
+
+	cat > "$_ts_lib/remote.sh" <<'EOF'
+#!/bin/sh
+printf 'remote %s\n' "$*" >> "$FCC_TEST_LOG"
+case "${1:-}" in
+	control)
+		_ans="$FCC_TEST_ANSWER_DIR/remote-control-${2:-}"
+		if [ -f "$_ans" ]; then
+			cat "$_ans"
+			exit 0
+		fi
+		printf '{"ok":true,"running":false}\n'
+		;;
+	tunnel-stop)
+		_ans="$FCC_TEST_ANSWER_DIR/remote-tunnel-exit"
+		if [ -f "$_ans" ]; then
+			exit "$(cat "$_ans")"
+		fi
+		exit 0
+		;;
+	*)
+		printf '{"ok":true}\n'
+		;;
+esac
+EOF
+
+	cat > "$_ts_lib/session.sh" <<'EOF'
+#!/bin/sh
+printf 'session %s\n' "$*" >> "$FCC_TEST_LOG"
+exit 0
+EOF
+
+	cat > "$_ts_lib/firewall.sh" <<'EOF'
+#!/bin/sh
+printf 'firewall %s\n' "$*" >> "$FCC_TEST_LOG"
+_ans="$FCC_TEST_ANSWER_DIR/firewall-exit"
+if [ -f "$_ans" ]; then
+	exit "$(cat "$_ans")"
+fi
+exit 0
+EOF
+
+	chmod +x "$_ts_init" "$_ts_lib/remote.sh" "$_ts_lib/session.sh" "$_ts_lib/firewall.sh"
+}
+
+ts_lab_rm() {
+	rm -rf "$_ts_lab"
+}
+
+ts_run_server() {
+	_ts_out="$(FCC_LIBDIR="$_ts_lib" FCC_INIT_SCRIPT="$_ts_init" \
+		FCC_TEST_LOG="$_ts_log" FCC_TEST_ANSWER_DIR="$_ts_ans" \
+		sh "$ROOT/root/usr/libexec/fcc/server.sh" "$@" 2>&1)"
+	_ts_rc=$?
+	_ts_calls="$(cat "$_ts_log")"
+}
+
+ts_run_service() {
+	_ts_out="$(FCC_LIBDIR="$_ts_lib" FCC_INIT_SCRIPT="$_ts_init" \
+		FCC_TEST_LOG="$_ts_log" FCC_TEST_ANSWER_DIR="$_ts_ans" \
+		sh "$ROOT/root/usr/libexec/fcc/service.sh" "$@" 2>&1)"
+	_ts_rc=$?
+	_ts_calls="$(cat "$_ts_log")"
+}
+
+test_server_start_stops_lan_then_closes_lan_sessions() {
+	ts_lab_make
+	ts_run_server start
+	assert_eq "0" "$_ts_rc" "server.sh start exits 0"
+	assert_eq "$(printf 'remote control stop\nsession close-target lan\ninit start')" \
+		"$_ts_calls" "local start stops the LAN server first and closes LAN sessions"
+	assert_contains "$_ts_out" '"ok":true' "start reports success"
+	assert_contains "$_ts_out" '"op":"start"' "start reports its operation"
+	assert_contains "$_ts_out" '"remote_stopped":true' "start reports the LAN server stopped"
+	ts_lab_rm
+}
+
+test_server_start_leaves_lan_sessions_when_stop_unconfirmed() {
+	ts_lab_make
+	printf '{"ok":false,"error":"unreachable"}\n' > "$_ts_ans/remote-control-stop"
+	ts_run_server start
+	assert_eq "0" "$_ts_rc" "start still succeeds when the LAN stop fails"
+	assert_eq "$(printf 'remote control stop\ninit start')" \
+		"$_ts_calls" "an unconfirmed LAN stop closes no LAN sessions"
+	assert_contains "$_ts_out" '"remote_stopped":false' "unconfirmed stop is reported false"
+	ts_lab_rm
+}
+
+test_server_stop_closes_local_sessions_only_on_success() {
+	ts_lab_make
+	ts_run_server stop
+	assert_eq "0" "$_ts_rc" "server.sh stop exits 0"
+	assert_eq "$(printf 'init stop\nsession close-target local')" \
+		"$_ts_calls" "a confirmed local stop closes local sessions"
+	assert_contains "$_ts_out" '"remote_stopped":false' "stop does not touch the LAN server"
+	ts_lab_rm
+
+	ts_lab_make
+	printf '1\n' > "$_ts_ans/init-exit"
+	ts_run_server stop
+	assert_eq "$(printf 'init stop')" "$_ts_calls" \
+		"a failed local stop closes no sessions"
+	assert_contains "$_ts_out" '"ok":false' "a failed local stop reports not ok"
+	ts_lab_rm
+}
+
+test_server_restart_and_reload_stop_lan_before_local() {
+	ts_lab_make
+	ts_run_server restart
+	assert_eq "$(printf 'remote control stop\nsession close-target lan\ninit restart')" \
+		"$_ts_calls" "restart stops the LAN server before restarting locally"
+	ts_lab_rm
+
+	ts_lab_make
+	ts_run_server reload
+	assert_eq "$(printf 'remote control stop\nsession close-target lan\ninit reload')" \
+		"$_ts_calls" "reload stops the LAN server before reloading locally"
+	ts_lab_rm
+}
+
+test_server_invalid_operation_is_rejected() {
+	ts_lab_make
+	ts_run_server explode
+	assert_eq "1" "$_ts_rc" "invalid operation exits 1"
+	assert_eq "" "$_ts_calls" "invalid operation runs no commands"
+	assert_contains "$_ts_out" '"ok":false' "invalid operation answers JSON"
+	ts_lab_rm
+}
+
+test_server_remote_mode_local_stops_lan_and_tunnel() {
+	ts_lab_make
+	ts_run_server remote-mode local
+	assert_eq "0" "$_ts_rc" "remote-mode local exits 0"
+	assert_eq "$(printf 'remote control stop\nsession close-target lan\nremote tunnel-stop')" \
+		"$_ts_calls" "leaving the LAN stops its server, sessions and tunnel"
+	assert_contains "$_ts_out" '"ok":true' "remote-mode local reports ok"
+	assert_contains "$_ts_out" '"mode":"local"' "remote-mode local echoes its mode"
+	assert_contains "$_ts_out" '"local_stopped":false' "remote-mode local does not stop local"
+	assert_contains "$_ts_out" '"remote_stopped":true' "remote-mode local reports the LAN stop"
+	ts_lab_rm
+}
+
+test_server_remote_mode_lan_stops_local_and_tunnel() {
+	ts_lab_make
+	ts_run_server remote-mode lan
+	assert_eq "0" "$_ts_rc" "remote-mode lan exits 0"
+	assert_eq "$(printf 'init stop\nsession close-target local\nremote tunnel-stop')" \
+		"$_ts_calls" "switching to the LAN stops the local server, sessions and tunnel"
+	assert_contains "$_ts_out" '"local_stopped":true' "remote-mode lan reports the local stop"
+	assert_contains "$_ts_out" '"remote_stopped":false' "remote-mode lan does not stop the LAN"
+	ts_lab_rm
+
+	ts_lab_make
+	printf '1\n' > "$_ts_ans/init-exit"
+	ts_run_server remote-mode lan
+	assert_eq "$(printf 'init stop\nremote tunnel-stop')" "$_ts_calls" \
+		"a failed local stop keeps local sessions"
+	assert_contains "$_ts_out" '"local_stopped":false' "failed local stop reported false"
+	ts_lab_rm
+}
+
+test_server_remote_control_one_server_order() {
+	ts_lab_make
+	ts_run_server remote-control start
+	assert_eq "0" "$_ts_rc" "remote-control start exits 0"
+	assert_eq "$(printf 'init stop\nsession close-target local\nremote control start')" \
+		"$_ts_calls" "starting the LAN server stops local first"
+	assert_contains "$_ts_out" '"ok":true' "remote-control start relays the LAN answer"
+	ts_lab_rm
+
+	ts_lab_make
+	ts_run_server remote-control stop
+	assert_eq "0" "$_ts_rc" "remote-control stop exits 0"
+	assert_eq "$(printf 'remote control stop\nsession close-target lan')" \
+		"$_ts_calls" "stopping the LAN server closes LAN sessions without stopping local"
+	assert_contains "$_ts_out" '"ok":true' "remote-control stop relays the LAN answer"
+	ts_lab_rm
+
+	ts_lab_make
+	printf '{"ok":false,"error":"unreachable"}\n' > "$_ts_ans/remote-control-stop"
+	ts_run_server remote-control stop
+	assert_eq "$(printf 'remote control stop')" "$_ts_calls" \
+		"an unconfirmed LAN stop closes no LAN sessions"
+	ts_lab_rm
+}
+
+test_server_missing_remote_script_is_a_backend_error() {
+	ts_lab_make
+	rm -f "$_ts_lib/remote.sh"
+	ts_run_server remote-control start
+	assert_eq "127" "$_ts_rc" "missing remote.sh exits 127"
+	ts_lab_rm
+}
+
+test_service_apply_enable_restart_and_wildcard_firewall() {
+	ts_lab_make
+	ts_run_service apply 1 8082 0.0.0.0
+	assert_eq "0" "$_ts_rc" "service.sh apply exits 0"
+	assert_eq "$(printf 'init enable\ninit restart\nfirewall ensure 8082')" \
+		"$_ts_calls" "enabled wildcard apply enables, restarts and opens LAN only"
+	assert_contains "$_ts_out" '"ok":true' "apply reports ok"
+	assert_contains "$_ts_out" '"firewall":"lan-allow"' "wildcard apply reports the firewall rule"
+	ts_lab_rm
+
+	ts_lab_make
+	ts_run_service apply 1 8083 ::
+	assert_eq "$(printf 'init enable\ninit restart\nfirewall ensure 8083')" \
+		"$_ts_calls" "IPv6 wildcard bind also gets the LAN-only rule"
+	assert_contains "$_ts_out" '"firewall":"lan-allow"' "IPv6 wildcard reports lan-allow"
+	ts_lab_rm
+}
+
+test_service_apply_disable_stop_and_remove_firewall() {
+	ts_lab_make
+	ts_run_service apply 0 8082 127.0.0.1
+	assert_eq "0" "$_ts_rc" "disabled apply exits 0"
+	assert_eq "$(printf 'init stop\ninit disable\nfirewall remove')" \
+		"$_ts_calls" "disabled concrete bind stops, disables and removes any rule"
+	assert_contains "$_ts_out" '"firewall":"removed"' "concrete bind reports rule removed"
+	ts_lab_rm
+
+	ts_lab_make
+	ts_run_service apply 1 8082 192.168.1.10
+	assert_eq "$(printf 'init enable\ninit restart\nfirewall remove')" \
+		"$_ts_calls" "enabled concrete bind removes a stale wildcard rule"
+	ts_lab_rm
+}
+
+test_service_apply_firewall_failure_and_missing_script() {
+	ts_lab_make
+	printf '1\n' > "$_ts_ans/firewall-exit"
+	ts_run_service apply 1 8082 0.0.0.0
+	assert_contains "$_ts_out" '"ok":true' "firewall failure does not fail the apply"
+	assert_contains "$_ts_out" '"firewall":"failed"' "firewall failure is reported"
+	ts_lab_rm
+
+	ts_lab_make
+	rm -f "$_ts_lib/firewall.sh"
+	ts_run_service apply 1 8082 0.0.0.0
+	assert_eq "$(printf 'init enable\ninit restart')" "$_ts_calls" \
+		"no firewall.sh means no firewall call"
+	assert_contains "$_ts_out" '"firewall":"unchanged"' "missing firewall.sh leaves the state unchanged"
+	ts_lab_rm
+}
+
+test_service_apply_rejects_invalid_arguments() {
+	ts_lab_make
+	ts_run_service apply 2 8082 127.0.0.1
+	assert_eq "1" "$_ts_rc" "invalid enabled exits 1"
+	assert_eq "" "$_ts_calls" "invalid enabled runs no commands"
+	assert_contains "$_ts_out" '"ok":false' "invalid enabled answers JSON"
+
+	ts_run_service apply 1 70000 127.0.0.1
+	assert_eq "1" "$_ts_rc" "out-of-range port exits 1"
+	assert_eq "" "$_ts_calls" "out-of-range port runs no commands"
+
+	ts_run_service apply 1 8082 'bad bind'
+	assert_eq "1" "$_ts_rc" "invalid bind exits 1"
+	assert_eq "" "$_ts_calls" "invalid bind runs no commands"
+	ts_lab_rm
+}
+
 tests_main
