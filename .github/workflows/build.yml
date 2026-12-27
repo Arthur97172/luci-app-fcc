@@ -137,7 +137,7 @@ jobs:
 
           printf 'PATH=%s/bin:%s\n' "$prefix" "$PATH" >> "$GITHUB_ENV"
           printf 'LD_LIBRARY_PATH=%s/lib%s\n' "$prefix" "${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
-          ucode -e 'import * as fs from "fs"; import * as socket from "socket"; import * as uloop from "uloop"; import * as uci from "uci"; import * as ubus from "ubus"; print("ucode toolchain ready\n");'
+          "$prefix/bin/ucode" -e 'import * as fs from "fs"; import * as socket from "socket"; import * as uloop from "uloop"; import * as uci from "uci"; import * as ubus from "ubus"; print("ucode toolchain ready\n");'
 
       - name: Run the check suite
         # The suite prints every failed check, but a run's log is readable only
