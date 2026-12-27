@@ -74,6 +74,71 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install ucode test tooling
+        # The check suite runs the ucode modules and the fcc-term CGI against a
+        # real interpreter. Ubuntu has no ucode package, and the interpreter
+        # needs the OpenWrt modules the package depends on (uci, uloop, ubus),
+        # so build ucode and its three small OpenWrt libraries from pinned
+        # upstream commits. The build takes well under a minute and keeps the
+        # static checks independent of the SDK matrix build below.
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential cmake pkg-config libjson-c-dev
+          prefix="$RUNNER_TEMP/ucode-prefix"
+          src="$RUNNER_TEMP/ucode-src"
+          mkdir -p "$prefix" "$src"
+          fetch() {
+            mkdir -p "$src/$1"
+            curl -fsSL --retry 5 --retry-delay 5 "https://github.com/$2/archive/$3.tar.gz" \
+              | tar -xz -C "$src/$1" --strip-components=1
+          }
+          fetch libubox openwrt/libubox c21ce7944b896140582be55c58739e8febc50341
+          fetch uci openwrt/uci 74f6277aabffc943d026f406df57c22595134c42
+          fetch ubus openwrt/ubus faa929a7e720815e972768ce1bb04c4e572a1332
+          fetch ucode jow-/ucode c26214c683b6b1ff3d2b1ec1a37a4796b456d7db
+
+          cmake -S "$src/libubox" -B "$src/build-libubox" \
+            -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
+            -DCMAKE_BUILD_RPATH="$prefix/lib" -DCMAKE_INSTALL_RPATH="$prefix/lib" \
+            -DBUILD_LUA=OFF -DBUILD_EXAMPLES=OFF
+          cmake --build "$src/build-libubox" -j"$(nproc)"
+          cmake --install "$src/build-libubox"
+
+          cmake -S "$src/uci" -B "$src/build-uci" \
+            -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
+            -DCMAKE_PREFIX_PATH="$prefix" \
+            -DCMAKE_BUILD_RPATH="$prefix/lib" -DCMAKE_INSTALL_RPATH="$prefix/lib" \
+            -DBUILD_LUA=OFF
+          cmake --build "$src/build-uci" -j"$(nproc)"
+          cmake --install "$src/build-uci"
+
+          cmake -S "$src/ubus" -B "$src/build-ubus" \
+            -DCMAKE_INSTALL_PREFIX="$prefix" \
+            -DCMAKE_PREFIX_PATH="$prefix" \
+            -DCMAKE_BUILD_RPATH="$prefix/lib" -DCMAKE_INSTALL_RPATH="$prefix/lib" \
+            -DBUILD_LUA=OFF -DBUILD_EXAMPLES=OFF
+          cmake --build "$src/build-ubus" -j"$(nproc)"
+          cmake --install "$src/build-ubus"
+
+          cmake -S "$src/ucode" -B "$src/build-ucode" \
+            -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
+            -DCMAKE_PREFIX_PATH="$prefix" \
+            -DCMAKE_BUILD_RPATH="$prefix/lib" -DCMAKE_INSTALL_RPATH="$prefix/lib" \
+            -DUCI_SUPPORT=ON -DULOOP_SUPPORT=ON -DUBUS_SUPPORT=ON \
+            -DSOCKET_SUPPORT=ON -DFS_SUPPORT=ON \
+            -DDEBUG_SUPPORT=OFF -DIO_SUPPORT=OFF -DMATH_SUPPORT=OFF \
+            -DNETADDR_SUPPORT=OFF -DFFI_SUPPORT=OFF -DRTNL_SUPPORT=OFF \
+            -DNL80211_SUPPORT=OFF -DRESOLV_SUPPORT=OFF -DSTRUCT_SUPPORT=OFF \
+            -DLOG_SUPPORT=OFF -DSERIAL_SUPPORT=OFF -DZLIB_SUPPORT=OFF \
+            -DDIGEST_SUPPORT=OFF
+          cmake --build "$src/build-ucode" -j"$(nproc)"
+          cmake --install "$src/build-ucode"
+
+          printf 'PATH=%s/bin:%s\n' "$prefix" "$PATH" >> "$GITHUB_ENV"
+          printf 'LD_LIBRARY_PATH=%s/lib%s\n' "$prefix" "${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          ucode -e 'import * as fs from "fs"; import * as socket from "socket"; import * as uloop from "uloop"; import * as uci from "uci"; import * as ubus from "ubus"; print("ucode toolchain ready\n");'
+
       - name: Run the check suite
         # The suite prints every failed check, but a run's log is readable only
         # by someone signed in. Repeating the failure lines as annotations puts
