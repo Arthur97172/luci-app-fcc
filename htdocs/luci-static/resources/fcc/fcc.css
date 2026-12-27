@@ -216,6 +216,8 @@
  * the labels and made the form look unfinished. */
 .fcc-actions {
 	display: flex;
+	flex-wrap: wrap;
+	gap: .5em;
 	justify-content: flex-end;
 	/* The same vertical margins the toolbars carry. Without them the button
 	 * sat on the section's bottom edge, while every .fcc-toolbar on the page
