@@ -199,6 +199,18 @@
 	padding-right: 1em;
 }
 
+/* The console's black terminal box is a direct child of the flex page, so the
+ * inset sits as padding inside its border and the border spans edge to edge.
+ * Keep the inset outside the border instead, and give the page a line of space
+ * under the terminal before the footer. */
+.fcc-page > .fcc-term-wrap {
+	margin-left: var(--section-inset, 1.25rem);
+	margin-right: var(--section-inset, 1.25rem);
+	margin-bottom: 1rem;
+	padding-left: 0;
+	padding-right: 0;
+}
+
 /* The Settings form's primary action closes the form, so it ends the row
  * rather than starting it — the left-to-right .cbi-value layout put it under
  * the labels and made the form look unfinished. */
