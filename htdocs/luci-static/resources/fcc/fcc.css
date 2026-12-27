@@ -178,6 +178,27 @@
 	margin-bottom: 1rem;
 }
 
+/* The rendered agent table is a flex item too and keeps its explicit 100%
+ * width, so cap it at the section width minus the two margins. */
+.fcc-page .cbi-section-node > #fcc-info-agents {
+	margin-left: var(--section-inset, 1.25rem);
+	margin-right: var(--section-inset, 1.25rem);
+	padding-left: 0;
+	padding-right: 0;
+	max-width: calc(100% - var(--section-inset, 1.25rem) - var(--section-inset, 1.25rem));
+}
+
+/* The FCC Server state cards sit inside the local/LAN wrappers rather than
+ * directly in the section body; inset them the same way as the runtime card
+ * while leaving the inline key-state line on its existing padding. */
+.fcc-page #fcc-local-controls > #fcc-server-state,
+.fcc-page #fcc-remote-controls > #fcc-remote-server-state.fcc-card {
+	margin-left: var(--section-inset, 1.25rem);
+	margin-right: var(--section-inset, 1.25rem);
+	padding-left: 1em;
+	padding-right: 1em;
+}
+
 /* The Settings form's primary action closes the form, so it ends the row
  * rather than starting it — the left-to-right .cbi-value layout put it under
  * the labels and made the form look unfinished. */
