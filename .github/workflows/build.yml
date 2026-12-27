@@ -6,9 +6,9 @@
 # `/etc/init.d/fcc status`. The matrix below covers exactly that: one SDK per
 # release, and one install of each release's package in its own rootfs.
 #
-# Only x86_64 is built. The package is PKGARCH:=all — it ships only Lua,
-# JavaScript and ash — so the aarch64 SDK compiled the same dependency chain a
-# second time and produced the same package, and the aarch64 rootfs leg
+# Only x86_64 is built. The package is PKGARCH:=all — it ships only ucode,
+# JavaScript and POSIX shell — so the aarch64 SDK compiled the same dependency
+# chain a second time and produced the same package, and the aarch64 rootfs leg
 # installed that same payload through qemu. That dimension was dropped on
 # 2026-10-21 as redundant work, not because the package stopped supporting
 # those systems: the artifact is architecture-independent and installs on ARM,
@@ -73,13 +73,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install test tooling
-        # luac for the Lua syntax check; python3 and jq are already present on
-        # the runner and cover the JSON check. po2lmo is deliberately absent —
-        # it comes from luci-base/host and the i18n suite falls back to
-        # structural checks when it is missing.
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq lua5.1
 
       - name: Run the check suite
         # The suite prints every failed check, but a run's log is readable only
@@ -283,7 +276,7 @@ jobs:
           set -eu
           mkdir -p dist
           # Only this project's packages. Building luci-app-fcc builds its whole
-          # dependency chain alongside it — luci-base, curl, tmux, lua and about
+          # dependency chain alongside it — luci-base, curl, tmux, ucode and about
           # sixty others — and copying bin/packages wholesale put every one of
           # those into the artifact, and from there into a release that sections
           # 62 and 93 say carries luci-app-fcc. Publishing other projects'
@@ -379,12 +372,18 @@ jobs:
 
           for f in $app; do
             d="$(unpack "$(basename "$f")")"
-            test -f "$d/usr/lib/lua/luci/controller/fcc.lua" \
+            test -f "$d/usr/share/ucode/luci/controller/fcc.uc" \
               || { echo "::error::$f is missing the controller"; fail=1; }
-            test -d "$d/usr/lib/lua/luci/view/fcc" \
+            test -d "$d/usr/share/ucode/luci/template/fcc" \
               || { echo "::error::$f is missing the views"; fail=1; }
+            test -d "$d/usr/share/ucode/fcc" \
+              || { echo "::error::$f is missing the ucode modules"; fail=1; }
             test -f "$d/usr/libexec/fcc/session.sh" \
               || { echo "::error::$f is missing the backends"; fail=1; }
+            test -x "$d/www/cgi-bin/fcc-term" \
+              || { echo "::error::$f is missing the terminal endpoint"; fail=1; }
+            test -d "$d/www/luci-static/resources/fcc" \
+              || { echo "::error::$f is missing the JavaScript assets"; fail=1; }
             # English only. The catalogue belongs to luci-i18n-fcc-zh-cn, and a
             # po2lmo line left behind in this package's install block would ship
             # it twice with nothing else noticing — both packages install and run
@@ -663,7 +662,7 @@ jobs:
             printf '| | |\n| --- | --- |\n'
             printf '| Version | `%s` |\n' "$ver"
             printf '| OpenWrt | 24.10 and earlier — `.ipk` (opkg) · 25.12 and later — `.apk` (apk) |\n'
-            printf '| Architecture | `all` — pure Lua, JavaScript and shell, so one artifact fits ARM, x86 and MIPS |\n'
+            printf '| Architecture | `all` — pure ucode, JavaScript and shell, so one artifact fits ARM, x86 and MIPS |\n'
             printf '| Packages | `luci-app-fcc` — the application, English only · `luci-i18n-fcc-zh-cn` — the Simplified Chinese catalogue, install it for a Chinese interface; it depends on the application and is removed together with it |\n'
             printf '| FCC runtime | not shipped and not pinned — installed on demand from upstream |\n\n'
             printf '**Agents**\n\n'
