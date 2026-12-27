@@ -26,7 +26,7 @@ ACL="$ROOT/root/usr/share/rpcd/acl.d/luci-app-fcc.json"
 # part of the package, and the push explicitly leaves them out (which
 # test_local_notes_are_ignored below enforces).
 shipped_files() {
-	find "$ROOT/root" "$ROOT/htdocs" "$ROOT/luasrc" "$ROOT/ucode" "$ROOT/po" \
+	find "$ROOT/root" "$ROOT/htdocs" "$ROOT/ucode" "$ROOT/po" \
 	     "$ROOT/scripts" "$ROOT/tests" "$ROOT/.github" -type f 2>/dev/null
 	printf '%s\n' "$ROOT/Makefile" "$ROOT/VERSION" "$ROOT/LICENSE" "$ROOT/.gitignore"
 	# Both READMEs. README.md is the Chinese default, README.en.md the English
@@ -233,7 +233,7 @@ test_the_proxy_route_is_a_leaf() {
 	assert_not_contains "$_ts_route" '"title"' \
 		"and it has no title, so it is not a menu entry"
 	assert_file "$ROOT/ucode/fcc/proxy.uc"
-	assert_no "the Lua proxy module is gone" test -e "$ROOT/luasrc/fcc/adminproxy.lua"
+	assert_no "the legacy Lua tree is gone" test -e "$ROOT/luasrc"
 }
 
 test_require_post_rejects_non_post() {
@@ -373,8 +373,7 @@ test_no_persistent_daemon() {
 
 test_no_shell_interpolation_of_user_input() {
 	# Section 30: nothing user-supplied is concatenated into a shell command.
-	# In ucode every argv word goes through shquote(); the transitional Lua
-	# helpers keep using shell_quote() until they are removed.
+	# In ucode every argv word goes through shquote().
 	_ts_bad=""
 	for _ts_f in "$ROOT"/ucode/fcc/*.uc "$CTRL" "$ROOT/root/www/cgi-bin/fcc-term"; do
 		[ "$(basename "$_ts_f")" = "exec.uc" ] && continue
@@ -387,8 +386,6 @@ test_no_shell_interpolation_of_user_input() {
 		"exec_start quotes the command word"
 	assert_contains "$_ts_exec" "push(parts, shquote(a));" \
 		"and quotes every argument word"
-	assert_contains "$(cat "$ROOT/luasrc/fcc/util.lua")" "local parts = { shell_quote(cmd) }" \
-		"the transitional Lua helper quotes every word it passes"
 }
 
 test_fast_transport_guards() {

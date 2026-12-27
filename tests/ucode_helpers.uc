@@ -1,6 +1,6 @@
 // luci-app-fcc — tiny assertion helpers for the ucode test driver.
 //
-// Mirrors tests/lua_driver.lua: print one `ok`/`fail` line per check, then a
+// Shared driver helper: print one `ok`/`fail` line per check, then a
 // final `RESULT <total> <fail>` line. The driver always exits 0 so the shell
 // harness can report every failure, not just the first.
 

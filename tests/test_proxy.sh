@@ -26,7 +26,7 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 CTRL="$ROOT/ucode/controller/fcc.uc"
 MOD="$ROOT/ucode/fcc/proxy.uc"
 HTTPCLIENT="$ROOT/ucode/fcc/httpclient.uc"
-OLD_MOD="$ROOT/luasrc/fcc/adminproxy.lua"
+OLD_TREE="$ROOT/luasrc"
 MENU="$ROOT/root/usr/share/luci/menu.d/luci-app-fcc.json"
 REMOTE="$ROOT/root/usr/libexec/fcc/remote.sh"
 MAKEFILE="$ROOT/Makefile"
@@ -148,7 +148,7 @@ test_the_module_is_installed() {
 		"the manifest installs the HTTP client module"
 	assert_not_contains "$(cat "$MAKEFILE")" 'adminproxy.lua' \
 		"the old Lua proxy is no longer installed"
-	assert_no "the old Lua proxy is gone from the tree" test -f "$OLD_MOD"
+	assert_no "the legacy Lua tree is gone from the source tree" test -e "$OLD_TREE"
 }
 
 test_the_module_compiles() {

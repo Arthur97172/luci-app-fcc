@@ -750,7 +750,7 @@ if (getenv("FCC_UCODE_PROXY_TEST") != null && getenv("FCC_UCODE_PROXY_TEST") != 
 }
 
 // ---------------------------------------------------------------------------
-// validate — the same boundaries as util.lua
+// validate — the same boundaries as validate.uc
 // ---------------------------------------------------------------------------
 {
 	t.eq("valid_agent/accepts", validate.valid_agent("claude"), "claude");

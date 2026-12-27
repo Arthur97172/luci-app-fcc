@@ -12,7 +12,7 @@
 # Usage: scripts/test.sh [-q] [name ...]
 #   -q        quiet: pass the flag through to package-check and print only
 #             per-file summaries
-#   name ...  run only the named suites (e.g. `scripts/test.sh lua shell`)
+#   name ...  run only the named suites (e.g. `scripts/test.sh shell ucode`)
 
 set -u
 

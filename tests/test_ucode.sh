@@ -124,6 +124,9 @@ test_paths_env_overrides() {
 	cat > "$_td/probe.uc" <<'UC'
 import * as paths from 'fcc.paths';
 import * as agents from 'fcc.agents';
+// Isolate the probe from a host /etc/config/fcc left behind by an SDK build:
+// UCI values outrank the defaults this test overrides.
+paths.set_uci_cursor({ get: (cfg, sec, opt) => null });
 print("root=" + paths.fcc_root() + "\n");
 print("backup=" + paths.backup_dir() + "\n");
 print("installed=" + (paths.runtime_installed() ? "true" : "false") + "\n");

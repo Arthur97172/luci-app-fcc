@@ -36,8 +36,8 @@
 #
 # What it asserts is deliberately more than "the install returned 0". Section 87
 # forbids erroring when the runtime is absent, and the LuCI app is only reachable
-# if the Lua runtime came in with it — neither is visible in the exit status of
-# the install, and both are checked below.
+# if ucode and its controller/modules came in with it — neither is visible in the
+# exit status of the install, and both are checked below.
 #
 # Usage:
 #   scripts/smoke.sh <image> <platform> <ext> <dist-dir>
@@ -401,38 +401,49 @@ for _sm_f in \
 	/usr/libexec/fcc/update.sh \
 	/usr/libexec/fcc/doctor.sh \
 	/usr/libexec/fcc/firewall.sh \
+	/usr/libexec/fcc/remote.sh \
+	/usr/libexec/fcc/server.sh \
+	/usr/libexec/fcc/service.sh \
+	/usr/libexec/fcc/session-lib.sh \
+	/usr/libexec/fcc/session-term.sh \
 	/usr/libexec/fcc/server-run.sh \
-	/usr/lib/lua/luci/controller/fcc.lua \
-	/usr/lib/lua/luci/view/fcc/console.htm \
-	/usr/lib/lua/luci/view/fcc/install.htm \
-	/usr/lib/lua/luci/view/fcc/config.htm \
-	/usr/lib/lua/luci/view/fcc/info.htm \
-	/usr/lib/lua/luci/fcc/agents.lua \
-	/usr/lib/lua/luci/fcc/paths.lua \
-	/usr/lib/lua/luci/fcc/util.lua \
+	/usr/share/ucode/fcc/api.uc \
+	/usr/share/ucode/fcc/term.uc \
+	/usr/share/ucode/fcc/proxy.uc \
+	/usr/share/ucode/luci/controller/fcc.uc \
+	/usr/share/ucode/luci/template/fcc/console.ut \
+	/usr/share/ucode/luci/template/fcc/config.ut \
+	/usr/share/ucode/luci/template/fcc/info.ut \
+	/usr/share/ucode/luci/template/fcc/install.ut \
+	/usr/share/ucode/luci/template/fcc/popout.ut \
+	/usr/share/luci/menu.d/luci-app-fcc.json \
 	/usr/share/rpcd/acl.d/luci-app-fcc.json \
 	/usr/share/luci-app-fcc/agents.conf \
+	/usr/share/luci-app-fcc/runtime.conf \
 	/www/luci-static/resources/fcc/fcc-terminal.js \
-	/www/luci-static/resources/fcc/fcc-install.js
+	/www/luci-static/resources/fcc/fcc-install.js \
+	/www/cgi-bin/fcc-term
 do
 	_sm_rc=0
 	smoke_sh "[ -e '$_sm_f' ]" || _sm_rc=$?
 	smoke_check "$_sm_f" 0 "$_sm_rc"
 done
 
-# The Lua half of LuCI lives in luci-lua-runtime, declared transitionally for
-# the console CGI until it moves to ucode. If that dependency is ever dropped
-# the package still installs cleanly and the CGI is simply never used, so the
-# dispatcher/runtime is the thing worth asserting on.
+# The app depends on ucode and its modules; assert they arrived and no legacy
+# Lua controller, view or module was left behind.
 _sm_rc=0
-smoke_sh '[ -e /usr/lib/lua/luci/dispatcher.lua ]' || _sm_rc=$?
-smoke_check "the Lua runtime arrived with the package" 0 "$_sm_rc"
+smoke_sh 'command -v ucode >/dev/null 2>&1 && [ -e /usr/share/ucode/luci/controller/fcc.uc ]' || _sm_rc=$?
+smoke_check "the ucode runtime and controller arrived with the package" 0 "$_sm_rc"
 
-# A syntax check with the target's own interpreter, which is a different Lua
-# build from the one the static suite runs.
 _sm_rc=0
-smoke_sh "lua -e \"assert(loadfile('/usr/lib/lua/luci/controller/fcc.lua'))\"" || _sm_rc=$?
-smoke_check "the controller parses under the target's Lua" 0 "$_sm_rc"
+smoke_sh '[ ! -e /usr/lib/lua/luci/controller/fcc.lua ] && [ ! -e /usr/lib/lua/luci/view/fcc ] && [ ! -e /usr/lib/lua/luci/fcc ]' || _sm_rc=$?
+smoke_check "no legacy Lua controller, views or modules were installed" 0 "$_sm_rc"
+
+# A compile/load check with the target's own interpreter, which is a different
+# ucode build from the one the host suite runs.
+_sm_rc=0
+smoke_sh "ucode -L /usr/share/ucode -e \"let m = require('luci.controller.fcc'); import * as a from 'fcc.api'; import * as t from 'fcc.term';\"" || _sm_rc=$?
+smoke_check "the controller and core modules load under the target's ucode" 0 "$_sm_rc"
 
 # ---------------------------------------------------------------------------
 # Section 91's own command
@@ -827,8 +838,8 @@ smoke_remove || _sm_rc=$?
 smoke_check "the package removes cleanly" 0 "$_sm_rc"
 
 _sm_rc=0
-smoke_sh '[ ! -e /usr/lib/lua/luci/controller/fcc.lua ]' || _sm_rc=$?
-smoke_check "the controller is gone" 0 "$_sm_rc"
+smoke_sh '[ ! -e /usr/share/ucode/luci/controller/fcc.uc ] && [ ! -e /usr/share/ucode/fcc/api.uc ] && [ ! -e /www/cgi-bin/fcc-term ]' || _sm_rc=$?
+smoke_check "the ucode controller, modules and CGI are gone" 0 "$_sm_rc"
 
 _sm_rc=0
 smoke_sh '[ ! -e /usr/libexec/fcc/session.sh ]' || _sm_rc=$?

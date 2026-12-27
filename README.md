@@ -15,7 +15,7 @@
 | **基本信息** | 版本、状态、PID、运行时长、RSS 内存、CPU 与硬件平台、系统内存与存储。 |
 | **安装部署** | Agent 选择、安装/卸载/彻底卸载、更新、诊断报告（运行时信息每 2 秒刷新，后台标签页暂停）。 |
 
-`luci-app-fcc` **只是控制层**：只包含 Lua、JavaScript 和 POSIX shell，**不包含** Python、
+`luci-app-fcc` **只是控制层**：只包含 JavaScript、ucode 和 POSIX shell，**不包含** Python、
 Node.js、`uv`、FCC 运行时或任何编程 Agent——它们按需单独安装在 `/opt/fcc` 下。
 
 ![Web 控制台：在 LuCI 界面里运行的 Claude Code 会话](screenshot.png)
@@ -271,7 +271,7 @@ apk add openssh-client-utils          # 25.12 及以后
 作为依赖自动安装：
 
 ```
-luci-base  luci-compat  curl  ca-bundle  tmux
+luci-base  ucode  ucode-mod-fs  ucode-mod-uci  ucode-mod-ubus  ucode-mod-uloop  ucode-mod-socket  curl  ca-bundle  tmux
 ```
 
 `tmux` 不是可选项：它是 Web 终端所驱动的终端后端。
@@ -289,8 +289,9 @@ luci-base  luci-compat  curl  ca-bundle  tmux
   上游发布官方 musl 包后（[cline/cline#15271](https://github.com/cline/cline/issues/15271)）
   本包会改回官方包。
 * **`git`** 只有 Hermes 需要，而且必须是 `git-http`（HTTPS 传输在它里面，`git` 随它一起装）。
-* **`luci-compat`** 提供 Lua 调度器与模板引擎（`luci-lua-runtime`）；没有它包照样装得干净，
-  页面却永远打不开。
+* **LuCI 与 ucode 运行时**：本包面向 OpenWrt 24.10 / 25.12 的 LuCI（ucode 调度器与模板引擎）。
+  `ucode` 及 `ucode-mod-fs/uci/ubus/uloop/socket` 由依赖显式拉取；控制器、模板、API、
+  Admin 代理和终端快速通道全部运行在 ucode 上，不再需要 `luci-compat` 或 `luci-lua-runtime`。
 * FCC 运行时自己的要求（Python 3.14、FastAPI、Uvicorn）由它自己负责——安装本包不会把一个
   语言运行时拖到只想看看状态页的路由器上。
 
@@ -399,22 +400,25 @@ first:`——后面跟的是服务器的回环地址，别的机器上的浏览�
 ## 仓库结构
 
 ```
-Makefile                  显式的 Package/ 定义（不用 luci.mk）
-VERSION                   上游版本（发布号在 Makefile 的 PKG_RELEASE）
-luasrc/controller/fcc.lua LuCI 调度器与 JSON API
-luasrc/fcc/               util.lua、agents.lua、paths.lua、adminproxy.lua
-luasrc/view/fcc/          四个页面与独立窗口
+Makefile                 显式的 Package/ 定义（不用 luci.mk）
+VERSION                  上游版本（发布号在 Makefile 的 PKG_RELEASE）
+ucode/controller/fcc.uc  LuCI 调度器、路由与 JSON API
+ucode/fcc/               api、validate、paths、agents、jobs、sessions、proxy、httpclient、term 等 ucode 模块
+ucode/template/fcc/      四个页面与独立窗口模板
+root/usr/share/luci/menu.d/luci-app-fcc.json  LuCI 菜单与路由
+root/www/cgi-bin/fcc-term  终端快速通道 CGI
 htdocs/luci-static/…/fcc/ 浏览器端 JavaScript 与 xterm.js
-root/etc/init.d/fcc       FCC 服务器的 procd 服务
-root/usr/libexec/fcc/     shell 后端
+root/etc/init.d/fcc      FCC 服务器的 procd 服务
+root/usr/libexec/fcc/    shell 后端
 root/usr/share/luci-app-fcc/agents.conf   Agent 注册表
-po/                       翻译目录
-scripts/                  gen-po.sh、package-check.sh、smoke.sh、test.sh、version.sh
-tests/                    检查套件
+po/                      翻译目录
+scripts/                 gen-po.sh、package-check.sh、smoke.sh、test.sh、version.sh
+tests/                   检查套件
 ```
 
-`luasrc/` 映射到 `/usr/lib/lua/luci/`，所以 `luasrc/fcc/util.lua` 就是模块
-`luci.fcc.util`；Makefile 里的安装清单与之不一致时，`tests/test_packaging.sh` 会失败。
+`ucode/fcc/*.uc` 安装到 `/usr/share/ucode/fcc/`（供 `import * as … from 'fcc.<name>'`），
+`ucode/controller/fcc.uc` 与 `ucode/template/fcc/*.ut` 安装到 `/usr/share/ucode/luci/`；
+Makefile 里的安装清单与之不一致时，`tests/test_packaging.sh` 会失败。
 
 ### 添加一个 Agent
 
@@ -437,7 +441,7 @@ id|友好名称|启动器|默认是否安装|约需空间MB|最低内存MB|探�
 ```sh
 sh scripts/test.sh            # package-check + 全部套件
 sh scripts/test.sh -q         # 只显示摘要
-sh scripts/test.sh lua shell  # 指定套件
+sh scripts/test.sh shell ucode # 指定套件
 sh scripts/package-check.sh   # 单独跑静态包检查
 sh scripts/gen-po.sh          # 重新生成 po/templates/fcc.pot
 sh scripts/gen-po.sh --check  # 模板过期则失败
@@ -446,7 +450,8 @@ sh scripts/gen-po.sh --check  # 模板过期则失败
 | 套件 | 覆盖内容 |
 | --- | --- |
 | `shell` | shebang、POSIX 可移植性、局部变量前缀约定 |
-| `lua` | 模块逻辑，以及共享规则的 Lua↔shell 一致性 |
+| `ucode` | ucode 模块、控制器 action、API 契约，以及共享规则的 ucode↔shell 一致性 |
+| `proxy` | Admin 反向代理：请求体上限、头部改写与 SSE |
 | `runtime` | 后端行为：路径规范化、id 文法、JSON、缓存、`/proc`、终端偏移量 |
 | `packaging` | 安装清单与源码树、依赖、i18n 接线 |
 | `i18n` | 模板 ↔ 目录一致性、po2lmo 的丢弃规则、LuCI 语言代码 |
@@ -469,7 +474,7 @@ x86_64 SDK 各构建一次并各跑一次安装冒烟测试，全部通过才发
 下一版，改 `PKG_RELEASE` 就够了；同一个版本再次发布是替换而不是新增，PR 永远不触发发布。
 
 产物只有本软件包：`luci-app-fcc_<version>-r<release>_all.ipk`、
-`luci-app-fcc-<version>-r<release>.apk` 和 `SHA256SUMS`。软件包是 `PKGARCH:=all`（纯 Lua、
+`luci-app-fcc-<version>-r<release>.apk` 和 `SHA256SUMS`。软件包是 `PKGARCH:=all`（纯 ucode、
 JavaScript 和 shell），x86_64 SDK 产出的文件在 ARM、MIPS 和 x86 上同样可装。运行时按需
 联网安装，所以 Release 里没有预构建的运行时压缩包。
 

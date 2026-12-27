@@ -512,41 +512,44 @@ test_package_installs_the_cgi() {
 }
 
 test_views_publish_the_fast_endpoint() {
-	for _tt_f in "$ROOT/luasrc/view/fcc/console.htm" "$ROOT/luasrc/view/fcc/popout.htm"; do
+	# The controller derives the endpoint from the dispatcher's mount point;
+	# both templates publish the value it supplies.
+	for _tt_f in "$ROOT/ucode/template/fcc/console.ut" "$ROOT/ucode/template/fcc/popout.ut"; do
 		_tt_src="$(cat "$_tt_f")"
 		assert_contains "$_tt_src" "var FCC_TERM" "$(basename "$_tt_f") publishes the endpoint"
-		assert_contains "$_tt_src" '/luci/' "$(basename "$_tt_f") derives it from the dispatcher's mount point"
-		assert_contains "$_tt_src" 'fcc-term' "$(basename "$_tt_f") names the CGI"
+		assert_contains "$_tt_src" "{{ fcc_term }}" "$(basename "$_tt_f") takes it from the controller"
 	done
+	_tt_ctrl="$(cat "$ROOT/ucode/controller/fcc.uc")"
+	assert_contains "$_tt_ctrl" '/luci/' "the controller derives it from the dispatcher's mount point"
+	assert_contains "$_tt_ctrl" '"/fcc-term"' "and names the CGI"
 }
 
 test_views_republish_the_session_cookie() {
 	# LuCI sets its cookie with path=build_url(), i.e. /cgi-bin/luci, so a
-	# browser never sends it to /cgi-bin/fcc-term.  Both pages publish the same
-	# id under the transport's own path; without that the endpoint answers 403
-	# and every keystroke stays on the slow route.
+	# browser never sends it to /cgi-bin/fcc-term. The controller publishes the
+	# same id under the transport's own path before env.include() renders the
+	# page; without that the endpoint answers 403 and every keystroke stays on
+	# the slow route.
 	#
-	# The header is written before the page's first byte of markup: LuCI emits
-	# the response headers when output starts, so a Set-Cookie set later would
-	# never reach the browser.
-	for _tt_f in "$ROOT/luasrc/view/fcc/console.htm" "$ROOT/luasrc/view/fcc/popout.htm"; do
-		_tt_name="$(basename "$_tt_f")"
-		_tt_src="$(cat "$_tt_f")"
-		assert_contains "$_tt_src" 'getcookie("sysauth_https")' \
-			"$_tt_name reads the LuCI session id"
-		assert_contains "$_tt_src" '"Set-Cookie", "fcc_term="' \
-			"$_tt_name republishes it as fcc_term"
-		assert_contains "$_tt_src" '"; path=" .. _term' \
-			"$_tt_name scopes the copy to the transport's own path"
-		assert_contains "$_tt_src" 'HttpOnly; SameSite=strict' \
-			"$_tt_name keeps the copy as strict as the original"
-		assert_contains "$_tt_src" 'getenv("HTTPS") == "on"' \
-			"$_tt_name marks the copy secure when the page is served over TLS"
-		_tt_set_at="$(grep -n '"Set-Cookie", "fcc_term="' "$_tt_f" | cut -d: -f1)"
-		_tt_out_at="$(grep -n -m1 -e '<%+header%>' -e '<!DOCTYPE' "$_tt_f" | cut -d: -f1)"
-		assert_ok "$_tt_name sets its cookie before any output begins" \
-			test "$_tt_set_at" -lt "$_tt_out_at"
-	done
+	# The header must be written before rendering begins: LuCI emits response
+	# headers when output starts, so a Set-Cookie set later would never reach
+	# the browser.
+	_tt_ctrl="$ROOT/ucode/controller/fcc.uc"
+	_tt_src="$(cat "$_tt_ctrl")"
+	assert_contains "$_tt_src" 'getcookie("sysauth_https")' \
+		"the controller reads the LuCI session id"
+	assert_contains "$_tt_src" '"Set-Cookie", "fcc_term="' \
+		"and republishes it as fcc_term"
+	assert_contains "$_tt_src" '"; path=" + term' \
+		"scoping the copy to the transport's own path"
+	assert_contains "$_tt_src" 'HttpOnly; SameSite=strict' \
+		"and keeping the copy as strict as the original"
+	assert_contains "$_tt_src" 'getenv("HTTPS") == "on"' \
+		"and marking it secure when the page is served over TLS"
+	_tt_call_at="$(grep -n 'publish_term_cookie(http, scope.fcc_term)' "$_tt_ctrl" | cut -d: -f1)"
+	_tt_inc_at="$(grep -n 'env.include("fcc/" + page, scope)' "$_tt_ctrl" | cut -d: -f1)"
+	assert_ok "the controller sets its cookie before any output begins" \
+		test -n "$_tt_call_at" -a -n "$_tt_inc_at" -a "$_tt_call_at" -lt "$_tt_inc_at"
 }
 
 test_fcc_term_cookie_authenticates() {
@@ -642,7 +645,7 @@ test_ctrl_v_is_left_to_the_browser() {
 # ---------------------------------------------------------------------------
 
 test_console_has_no_where_line() {
-	_tt_view="$ROOT/luasrc/view/fcc/console.htm"
+	_tt_view="$ROOT/ucode/template/fcc/console.ut"
 	_tt_src="$(cat "$TERMINAL")"
 	_tt_css="$ROOT/htdocs/luci-static/resources/fcc/fcc.css"
 

@@ -7725,7 +7725,7 @@ exit 1')" || skip "no musl Node architecture on this host"
 
 # The Node has to be fetched from an environment this package does not own.
 #
-# A job is started from a CGI — luci.fcc.util.spawn_detached() forks it out of
+# A job is started from a CGI — fcc.jobs.spawn_detached() forks it out of
 # the uhttpd process — and that environment is not a login shell's. Measured on
 # the test router, it is this and nothing else:
 #

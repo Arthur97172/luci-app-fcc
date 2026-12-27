@@ -25,6 +25,7 @@ PO="$ROOT/po/zh_Hans/fcc.po"
 VIEWS="$ROOT/ucode/template/fcc"
 JS="$ROOT/htdocs/luci-static/resources/fcc"
 CTRL="$ROOT/ucode/controller"
+MODULES="$ROOT/ucode/fcc"
 MENU="$ROOT/root/usr/share/luci/menu.d/luci-app-fcc.json"
 
 # Emit one "msgid<TAB>msgstr" line per catalogue entry, skipping the header
@@ -88,9 +89,10 @@ EOF
 	# are user-visible translations just like a view's — and they are the ones
 	# with no second copy anywhere: a view can stop printing a page title
 	# without that title leaving the UI.
-	for _ts_f in "$CTRL"/*.uc; do
+	for _ts_f in "$CTRL"/*.uc "$MODULES"/*.uc; do
 		[ -f "$_ts_f" ] || continue
-		_ts_s="$(grep -o '_("[^"]*")' "$_ts_f" | sed 's/^_("//; s/")$//' \
+		_ts_s="$({ grep -o '_("[^"]*")' "$_ts_f" | sed 's/^_("//; s/")$//'
+		           grep -o "_('[^']*')" "$_ts_f" | sed "s/^_('//; s/')$//"; } \
 			| grep -v '^$')"
 		[ -n "$_ts_s" ] || continue
 		while IFS= read -r _ts_one; do
@@ -146,7 +148,7 @@ test_pot_has_no_orphans() {
 			grep -o "FCC\._('[^']*')" "$_ts_f" | sed "s/^FCC\._('//; s/')$//"
 			grep -o 'FCC\._("[^"]*")' "$_ts_f" | sed 's/^FCC\._("//; s/")$//'
 		done
-		for _ts_f in "$CTRL"/*.uc; do
+		for _ts_f in "$CTRL"/*.uc "$MODULES"/*.uc; do
 			[ -f "$_ts_f" ] || continue
 			grep -o '_("[^"]*")' "$_ts_f" | sed 's/^_("//; s/")$//'
 			grep -o "_('[^']*')" "$_ts_f" | sed "s/^_('//; s/')$//"

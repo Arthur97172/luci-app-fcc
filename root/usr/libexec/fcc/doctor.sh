@@ -55,7 +55,7 @@ done
 # checks would find nothing to require and the report would come out *more*
 # permissive than the truth. Refusing is the only safe direction — the same
 # grammar-and-registry test the controller applies before it gets here
-# (luci.fcc.util.valid_agent, luci.fcc.agents.exists).
+# (fcc.validate.valid_agent, fcc.agents.exists).
 #
 # A list, not one id, and that is not a detail. --agents carries one agent, but
 # this variable is also how install.sh hands the doctor the set it is about to

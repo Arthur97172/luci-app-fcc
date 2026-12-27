@@ -1,8 +1,8 @@
 #!/bin/sh
 # luci-app-fcc — translation catalogue generator.
 #
-# Scans the LuCI views and the browser scripts for translatable strings and
-# (re)writes po/templates/fcc.pot. Existing po/<lang>/fcc.po files are then
+# Scans the ucode templates and modules, the LuCI controller and the browser
+# scripts for translatable strings and (re)writes po/templates/fcc.pot. Existing po/<lang>/fcc.po files are then
 # refreshed with msgmerge when it is available; otherwise they are left alone
 # and only new msgids are reported, so this script never destroys a translation.
 #
@@ -10,7 +10,7 @@
 #   templates  {{ _("Some text") }}  ucode template translate call
 #   js         FCC._('Some text')    client-side translate helper
 #   js         FCC._("Some text")
-#   ctrl       _("Some text")        controller string, e.g. a menu or tab name
+#   ctrl       _("Some text")        controller and ucode module strings
 #   menu.d     "title": "Some text"  LuCI menu titles, translated by the client
 #
 # The controller and menu.d are scanned too, and they are not optional: the tab
@@ -31,6 +31,7 @@ POT="$ROOT/po/templates/fcc.pot"
 VIEWS="$ROOT/ucode/template/fcc"
 JS="$ROOT/htdocs/luci-static/resources/fcc"
 CTRL="$ROOT/ucode/controller"
+MODULES="$ROOT/ucode/fcc"
 MENU="$ROOT/root/usr/share/luci/menu.d/luci-app-fcc.json"
 
 CHECK=0
@@ -56,7 +57,7 @@ trap 'rm -f "$tmp"' EXIT INT TERM
 		grep -o "FCC\._('[^']*')" "$f" | sed "s/^FCC\._('//; s/')$//"
 		grep -o 'FCC\._("[^"]*")' "$f" | sed 's/^FCC\._("//; s/")$//'
 	done
-	for f in "$CTRL"/*.uc; do
+	for f in "$CTRL"/*.uc "$MODULES"/*.uc; do
 		[ -f "$f" ] || continue
 		grep -o '_("[^"]*")' "$f" | sed 's/^_("//; s/")$//'
 		grep -o "_('[^']*')" "$f" | sed "s/^_('//; s/')$//"

@@ -1687,10 +1687,10 @@ test_a_stale_tunnel_pid_is_not_ours() {
 test_the_tunnel_port_matches_the_proxy() {
 	# Two files have to agree on the port: remote.sh forwards it and the LuCI
 	# proxy dials it. A drift is a 502 that names a port nobody forwards.
-	lua_port="$(grep -o 'TUNNEL_PORT = [0-9]*' "$MOD" | grep -o '[0-9]*')"
+	proxy_port="$(grep -o 'TUNNEL_PORT = [0-9]*' "$MOD" | grep -o '[0-9]*')"
 	sh_port="$(grep -o 'FCC_REMOTE_TUNNEL_PORT:-[0-9]*' "$SCRIPT" | grep -o '[0-9]*$')"
-	assert_eq "18082" "$lua_port" "the proxy dials the documented tunnel port"
-	assert_eq "$lua_port" "$sh_port" "and remote.sh forwards the same one"
+	assert_eq "18082" "$proxy_port" "the proxy dials the documented tunnel port"
+	assert_eq "$proxy_port" "$sh_port" "and remote.sh forwards the same one"
 }
 
 # ---------------------------------------------------------------------------

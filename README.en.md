@@ -14,7 +14,7 @@ Four pages, one package:
 | **Basic Information** | Version, status, PID, uptime, RSS memory, CPU and hardware platform, system memory and storage. |
 | **Install** | The agent picker, install/uninstall/complete uninstall, updates, and the diagnostics report (the runtime panel refreshes every two seconds and pauses while the tab is hidden). |
 
-`luci-app-fcc` is a **control layer only**. It ships Lua, JavaScript and POSIX
+`luci-app-fcc` is a **control layer only**. It ships JavaScript, ucode and POSIX
 shell. It does **not** contain Python, Node.js, `uv`, the FCC runtime or any
 coding agent — those are installed separately, on demand, under `/opt/fcc`.
 
@@ -390,7 +390,7 @@ Changing the address or the SSH port forgets the fingerprint on its own.
 Installed automatically as dependencies:
 
 ```
-luci-base  luci-compat  curl  ca-bundle  tmux
+luci-base  ucode  ucode-mod-fs  ucode-mod-uci  ucode-mod-ubus  ucode-mod-uloop  ucode-mod-socket  curl  ca-bundle  tmux
 ```
 
 `tmux` is not optional: it is the terminal backend the Web Console drives.
@@ -418,9 +418,11 @@ luci-base  luci-compat  curl  ca-bundle  tmux
   will switch back to it.
 * **`git`** is needed for one agent only: the Hermes installer clones its
   sources over HTTPS, which OpenWrt ships in `git-http` (which pulls `git` in).
-* **`luci-compat`** brings `luci-lua-runtime`, the Lua dispatcher and template
-  engine this package's controller and views run on. Without it the package
-  installs cleanly and the pages are simply never reachable.
+* **LuCI and the ucode runtime**: this package targets the ucode dispatcher and
+  template engine in OpenWrt 24.10 / 25.12 LuCI. `ucode` and
+  `ucode-mod-fs/uci/ubus/uloop/socket` are pulled in explicitly by DEPENDS; the
+  controller, templates, API, Admin proxy and terminal fast transport all run
+  on ucode, so `luci-compat` and `luci-lua-runtime` are no longer needed.
 * The FCC runtime has its own requirements — Python 3.14, FastAPI and Uvicorn.
   Those are the runtime's business: installing `luci-app-fcc` must not pull a
   language runtime onto a router that only wanted the status page.
@@ -573,23 +575,27 @@ the banner names the page when it exits.
 ## Repository layout
 
 ```
-Makefile                  explicit Package/ definitions (no luci.mk)
-VERSION                   the upstream version (the release number is PKG_RELEASE)
-luasrc/controller/fcc.lua the LuCI dispatcher and the JSON API
-luasrc/fcc/               util.lua, agents.lua, paths.lua, adminproxy.lua
-luasrc/view/fcc/          the four pages and the popout
+Makefile                 explicit Package/ definitions (no luci.mk)
+VERSION                  the upstream version (the release number is PKG_RELEASE)
+ucode/controller/fcc.uc  the LuCI dispatcher, routes and JSON API
+ucode/fcc/               ucode modules: api, validate, paths, agents, jobs, sessions, proxy, httpclient, term
+ucode/template/fcc/      the four pages and the popout templates
+root/usr/share/luci/menu.d/luci-app-fcc.json  LuCI menu and routes
+root/www/cgi-bin/fcc-term  terminal fast-transport CGI
 htdocs/luci-static/…/fcc/ browser JavaScript and xterm.js
-root/etc/init.d/fcc       procd service for the FCC server
-root/usr/libexec/fcc/     the shell backend
+root/etc/init.d/fcc      procd service for the FCC server
+root/usr/libexec/fcc/    the shell backend
 root/usr/share/luci-app-fcc/agents.conf   the agent registry
-po/                       translation catalogues
-scripts/                  gen-po.sh, package-check.sh, smoke.sh, test.sh, version.sh
-tests/                    the check suite
+po/                      translation catalogues
+scripts/                 gen-po.sh, package-check.sh, smoke.sh, test.sh, version.sh
+tests/                   the check suite
 ```
 
-`luasrc/` maps onto `/usr/lib/lua/luci/`, so `luasrc/fcc/util.lua` is the module
-`luci.fcc.util`. The install manifest in the Makefile mirrors that, and
-`tests/test_packaging.sh` fails if the two ever disagree.
+`ucode/fcc/*.uc` installs to `/usr/share/ucode/fcc/` (for
+`import * as … from 'fcc.<name>'`), and `ucode/controller/fcc.uc` plus
+`ucode/template/fcc/*.ut` install under `/usr/share/ucode/luci/`. The install
+manifest in the Makefile mirrors that, and `tests/test_packaging.sh` fails if
+the two ever disagree.
 
 ### Adding an agent
 
@@ -614,7 +620,7 @@ no root:
 ```sh
 sh scripts/test.sh            # package-check + every suite
 sh scripts/test.sh -q         # summaries only
-sh scripts/test.sh lua shell  # named suites
+sh scripts/test.sh shell ucode # named suites
 sh scripts/package-check.sh   # the static package check on its own
 sh scripts/gen-po.sh          # regenerate po/templates/fcc.pot
 sh scripts/gen-po.sh --check  # fail if the template is stale
@@ -623,7 +629,8 @@ sh scripts/gen-po.sh --check  # fail if the template is stale
 | Suite | Covers |
 | --- | --- |
 | `shell` | shebangs, POSIX portability, the prefixed-local contract |
-| `lua` | module logic, plus Lua↔shell parity for shared rules |
+| `ucode` | ucode modules, controller actions, the API contract, plus ucode↔shell parity for shared rules |
+| `proxy` | the Admin reverse proxy: body cap, header rewriting and SSE |
 | `runtime` | the backend's behaviour: path canonicalisation, id grammars, JSON, cache, `/proc`, terminal offsets |
 | `packaging` | the install manifest against the tree, dependencies, the i18n wiring |
 | `i18n` | template ↔ catalogue parity, po2lmo's drop rule, LuCI language codes |
@@ -655,7 +662,7 @@ idempotent; a pull request never publishes.
 
 The assets are this package alone — `luci-app-fcc_<version>-r<release>_all.ipk`,
 `luci-app-fcc-<version>-r<release>.apk` and `SHA256SUMS`. The package is
-`PKGARCH:=all` (pure Lua, JavaScript and shell), so the file an x86_64 SDK
+`PKGARCH:=all` (pure ucode, JavaScript and shell), so the file an x86_64 SDK
 produces installs on ARM, MIPS and x86 alike. The FCC runtime is installed on
 demand over the network, so there is no prebuilt runtime tarball in the release.
 

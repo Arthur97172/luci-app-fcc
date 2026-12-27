@@ -54,12 +54,8 @@ menu_entry() { # menu_entry <key>
 
 # Every file in the tree that the package is expected to ship.
 tree_files() {
-	# luasrc/controller and luasrc/view are left over from the Lua build and
-	# are no longer installed; they are removed once the migration finishes.
-	find "$ROOT/root" "$ROOT/htdocs" "$ROOT/ucode" "$ROOT/luasrc" -type f 2>/dev/null \
+	find "$ROOT/root" "$ROOT/htdocs" "$ROOT/ucode" -type f 2>/dev/null \
 		| sed "s#^$ROOT/##" \
-		| grep -v '^luasrc/controller/' \
-		| grep -v '^luasrc/view/' \
 		| LC_ALL=C sort
 }
 
@@ -94,6 +90,26 @@ test_manifest_has_no_duplicates() {
 	_ts_n="$(install_block | grep -o '\./[^ 	]*' | sed 's#^\./##' | wc -l | tr -d ' ')"
 	_ts_u="$(manifest_sources | wc -l | tr -d ' ')"
 	assert_eq "$_ts_u" "$_ts_n" "no source is installed twice"
+}
+
+test_no_legacy_lua_sources_or_install_paths() {
+	# The migration is complete: no Lua source tree, no legacy Lua files and
+	# no legacy Lua install destinations may remain in the package.
+	assert_no "the luasrc tree is gone" test -e "$ROOT/luasrc"
+	_ts_lua="$(find "$ROOT/root" "$ROOT/htdocs" "$ROOT/ucode" "$ROOT/tests" "$ROOT/scripts" \
+		-type f -name '*.lua' 2>/dev/null)"
+	assert_eq "" "$_ts_lua" "no .lua source files remain in the tree"
+	assert_not_contains "$(cat "$MAKEFILE")" 'luci-lua-runtime' \
+		"the Makefile no longer depends on luci-lua-runtime"
+	assert_not_contains "$(cat "$MAKEFILE")" 'luasrc' \
+		"the Makefile no longer references luasrc"
+	_ts_inst="$(install_block)"
+	assert_not_contains "$_ts_inst" '/usr/lib/lua/luci/controller/fcc' \
+		"the app package installs no Lua controller"
+	assert_not_contains "$_ts_inst" '/usr/lib/lua/luci/view/fcc' \
+		"the app package installs no Lua views"
+	assert_not_contains "$_ts_inst" '/usr/lib/lua/luci/fcc' \
+		"the app package installs no Lua modules"
 }
 
 test_ucode_install_paths_match_the_module_names() {
@@ -131,7 +147,7 @@ test_the_package_is_declared() {
 }
 
 test_the_package_is_architecture_independent() {
-	# This package is a pure control layer: Lua, JS and ash. Anything it ships
+	# This package is a pure control layer: ucode, JS and ash. Anything it ships
 	# is interpreted, so PKGARCH:=all is what lets one .ipk serve every target.
 	# Both packages, and only those two: an architecture-specific third one would
 	# be a package this project does not mean to ship.
@@ -252,19 +268,19 @@ test_no_runtime_dependencies() {
 
 test_declared_dependencies_are_used() {
 	# The backend needs LuCI's ucode base, the explicit ucode modules the proxy
-	# and controller import, and the shell tools. luci-lua-runtime is explicitly
-	# transitional for the still-Lua console CGI; luci-compat and the old Lua
-	# HTTP client must not come back now that the proxy is ucode.
+	# and controller import, and the shell tools. The app runs entirely on
+	# ucode, so luci-compat, luci-lua-runtime and the old Lua HTTP client must
+	# not come back.
 	_ts_depends="$(sed -n '/^define Package\/luci-app-fcc$/,/^endef$/p' "$MAKEFILE" \
 		| sed -n 's/^[[:space:]]*DEPENDS:=//p')"
-	for _ts_d in luci-base luci-lua-runtime ucode ucode-mod-fs ucode-mod-uci \
+	for _ts_d in luci-base ucode ucode-mod-fs ucode-mod-uci \
 		ucode-mod-ubus ucode-mod-uloop ucode-mod-socket curl ca-bundle tmux; do
 		case "$_ts_depends" in
 			*"+$_ts_d"*) pass ;;
 			*) fail "DEPENDS is missing +$_ts_d: [$_ts_depends]" ;;
 		esac
 	done
-	for _ts_d in luci-compat luci-lib-httpclient; do
+	for _ts_d in luci-compat luci-lua-runtime luci-lib-httpclient; do
 		case "$_ts_depends" in
 			*"$_ts_d"*) fail "DEPENDS must not pull in $_ts_d: [$_ts_depends]" ;;
 			*) pass ;;
@@ -952,7 +968,7 @@ test_every_page_asset_is_cache_stamped() {
 	# before loadConfig() ran. The stamp makes each upgrade a new URL.
 	_ts_ctrl="$ROOT/ucode/controller/fcc.uc"
 	assert_contains "$(cat "$_ts_ctrl")" 'asset_version()' \
-		"the controller takes the stamp from luci.fcc.paths"
+		"the controller takes the stamp from fcc.paths"
 	local _ts_view
 	for _ts_view in "$ROOT"/ucode/template/fcc/*.ut; do
 		assert_contains "$(cat "$_ts_view")" '?v={{ v }}' \

@@ -330,7 +330,7 @@ test_no_wan_bind_default() {
 	# What must not exist is a default — an assignment that would make the
 	# server listen on every interface.
 	_ts_hits="$(grep -rnE "(option[[:space:]]+bind[[:space:]]+['\"]?0\.0\.0\.0|(bind|host|HOST)[[:space:]]*[=:][[:space:]]*['\"]?0\.0\.0\.0)" \
-		"$ROOT/root" "$ROOT/luasrc" "$ROOT/htdocs" 2>/dev/null \
+		"$ROOT/root" "$ROOT/ucode" "$ROOT/htdocs" 2>/dev/null \
 		| grep -v '==' | grep -v ':[[:space:]]*#' | grep -v '^[^:]*:[0-9]*:[[:space:]]*#')"
 	assert_eq "" "$_ts_hits" "no bind default is a wildcard address"
 }

@@ -163,7 +163,7 @@ fcc_effective_bind() {
 	case "$_eb_b" in
 		# Wildcards. These are bare literals, not the bracketed form a URL
 		# authority uses: a bracket cannot appear in a stored bind at all
-		# (valid_bind() accepts only [0-9a-fA-F:%.] — luasrc/fcc/util.lua),
+		# (valid_bind() accepts only [0-9a-fA-F:%.] — ucode/fcc/validate.uc),
 		# so accepting one here would mean reporting a bind the init script
 		# would never use. This function has to be the single decision point,
 		# because status.sh calls it on the raw UCI value while init.d calls
@@ -1819,7 +1819,7 @@ fcc_valid_session() {
 #
 # FCC_LOCK_DIR / FCC_LOCK_FALLBACK_DIR / FCC_LOCK_STALE_SECS come from
 # runtime.conf, shared with ucode/fcc/jobs.uc, so the API adds no second copy of
-# the window below. tests/test_lua.sh asserts the two answers agree for a lock of
+# the window below. tests/test_ucode.sh asserts the two answers agree for a lock of
 # a given age — a page that believed a different window than the backend would
 # either offer to start a job the backend will refuse, or show a dead job as
 # still running.
@@ -1836,7 +1836,7 @@ fcc_lock_age() {
 	# fcc_lock_age <lockpath> -> seconds since it was taken, or nothing at all
 	# when that cannot be worked out. Callers read "no answer" as "not stale":
 	# refusing to start a second job is the safe direction, and
-	# luci.fcc.util.job_running() reads an unreadable mtime the same way. On every
+	# fcc.jobs.job_running() reads an unreadable mtime the same way. On every
 	# image this runs on, `date -r` on a directory answers, so this is a guard
 	# rather than a path anyone walks.
 	_lag_stamp="$(date -r "$1" +%s 2>/dev/null)" || return 1

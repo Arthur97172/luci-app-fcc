@@ -77,11 +77,8 @@ done
 	|| bad "manifest names missing files:$missing"
 
 unlisted=""
-# luasrc/controller and luasrc/view are the legacy Lua controller and views,
-# kept only until they are deleted in the migration's final phase; they are no
-# longer installed. Everything under root, htdocs, ucode and the remaining Lua
-# modules must be accounted for.
-for f in $(find root htdocs ucode luasrc/fcc -type f 2>/dev/null | LC_ALL=C sort); do
+# Everything under root, htdocs and ucode is shipped and must be accounted for.
+for f in $(find root htdocs ucode -type f 2>/dev/null | LC_ALL=C sort); do
 	case " $(printf '%s' "$manifest_sources" | tr '\n' ' ') " in
 		*" $f "*) : ;;
 		*) unlisted="$unlisted $f" ;;
@@ -89,16 +86,6 @@ for f in $(find root htdocs ucode luasrc/fcc -type f 2>/dev/null | LC_ALL=C sort
 done
 [ -z "$unlisted" ] && ok "every shipped file is in the manifest" \
 	|| bad "files in the tree but not in the manifest:$unlisted"
-
-# luasrc/ maps onto /usr/lib/lua/luci/, so the destination has to mirror the
-# module path or require() fails at runtime with no build-time symptom.
-luabad=""
-for f in luasrc/fcc/*.lua; do
-	[ -f "$f" ] || continue
-	grep -q "\./$f \$(1)/usr/lib/lua/luci/fcc/$(basename "$f")" Makefile || luabad="$luabad $f"
-done
-[ -z "$luabad" ] && ok "Lua module destinations mirror the module path" \
-	|| bad "Lua modules installed to the wrong path:$luabad"
 
 # ucode modules and templates likewise have to land where the import/include
 # resolver looks for them.
@@ -133,16 +120,16 @@ done
 [ -z "$forbidden" ] && ok "DEPENDS pulls in no language runtime" \
 	|| bad "DEPENDS pulls in a runtime:$forbidden"
 
-for d in luci-base luci-lua-runtime ucode ucode-mod-fs ucode-mod-uci \
+for d in luci-base ucode ucode-mod-fs ucode-mod-uci \
 	ucode-mod-ubus ucode-mod-uloop ucode-mod-socket curl ca-bundle tmux; do
 	case "$depends" in
 		*"+$d"*) : ;;
 		*) bad "DEPENDS is missing +$d" ;;
 	esac
 done
-for d in luci-compat luci-lib-httpclient; do
+for d in luci-compat luci-lua-runtime luci-lib-httpclient; do
 	case "$depends" in
-		*"$d"*) bad "DEPENDS must not pull in $d: the proxy is ucode now" ;;
+		*"$d"*) bad "DEPENDS must not pull in $d: the app runs on ucode" ;;
 		*) ok "DEPENDS does not pull in $d" ;;
 	esac
 done
@@ -184,28 +171,20 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-sect "Lua syntax"
+sect "Legacy Lua removal"
 # ---------------------------------------------------------------------------
 
-lua_bin=""
-for c in luac lua5.1 lua5.3 lua; do
-	if command -v "$c" >/dev/null 2>&1; then lua_bin="$c"; break; fi
-done
-
-if [ -z "$lua_bin" ]; then
-	note "no Lua interpreter available — syntax not checked"
-else
-	luabad=""
-	for f in luasrc/controller/fcc.lua luasrc/fcc/*.lua; do
-		[ -f "$f" ] || continue
-		case "$lua_bin" in
-			luac*) luac -p "$f" 2>/dev/null || luabad="$luabad $f" ;;
-			*)     "$lua_bin" -e "assert(loadfile('$f'))" 2>/dev/null || luabad="$luabad $f" ;;
-		esac
-	done
-	[ -z "$luabad" ] && ok "all Lua files parse under $lua_bin" \
-		|| bad "Lua syntax errors:$luabad"
-fi
+legacy=""
+[ -e luasrc ] && legacy="$legacy luasrc/"
+[ -n "$(find . -path ./.git -prune -o -name '*.lua' -type f -print 2>/dev/null)" ] \
+	&& legacy="$legacy .lua-files"
+grep -q 'luci-lua-runtime' Makefile && legacy="$legacy luci-lua-runtime"
+grep -q 'luasrc' Makefile && legacy="$legacy luasrc-reference"
+sed -n '/^define Package\/luci-app-fcc\/install$/,/^endef$/p' Makefile \
+	| grep -q '/usr/lib/lua/luci/controller/fcc\|/usr/lib/lua/luci/view/fcc\|/usr/lib/lua/luci/fcc' \
+	&& legacy="$legacy legacy-install-path"
+[ -z "$legacy" ] && ok "no legacy Lua sources, runtime dependency or install paths remain" \
+	|| bad "legacy Lua remains:$legacy"
 
 # ---------------------------------------------------------------------------
 sect "ucode syntax"
@@ -245,7 +224,7 @@ fi
 sect "JSON"
 # ---------------------------------------------------------------------------
 
-json_files=$(find root htdocs luasrc ucode -name '*.json' -type f 2>/dev/null)
+json_files=$(find root htdocs ucode -name '*.json' -type f 2>/dev/null)
 if [ -z "$json_files" ]; then
 	bad "no JSON files found (the ACL is missing?)"
 elif command -v python3 >/dev/null 2>&1; then

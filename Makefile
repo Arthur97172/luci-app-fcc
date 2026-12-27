@@ -43,7 +43,7 @@ PKG_BUILD_DEPENDS:=luci-base/host
 
 include $(INCLUDE_DIR)/package.mk
 
-# There is no ./src to compile: everything shipped is interpreted (Lua, JS, ash).
+# There is no ./src to compile: everything shipped is interpreted (ucode, JS, ash).
 define Build/Prepare
 	mkdir -p $(PKG_BUILD_DIR)
 endef
@@ -66,12 +66,11 @@ define Package/luci-app-fcc
   # TAR_XZ defaults to y and xz-utils to n, so the gate is false and defconfig
   # silently drops the symbol. 24.10 expressed the same thing as EXTRA_DEPENDS,
   # which does not propagate to dependents, so only 25.12 is affected.
-  # The Admin reverse proxy is ucode (ucode/fcc/proxy.uc) over the socket API,
-  # so it needs no Lua HTTP client and no luci-compat bridge. The socket and
-  # ubus/UCI modules are named explicitly instead of being inherited implicitly.
-  # luci-lua-runtime is still needed by the legacy Lua views/controller until
-  # Phase 6 deletes them; the fast console CGI is ucode now.
-  DEPENDS:=+luci-base +luci-lua-runtime +ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-ubus +ucode-mod-uloop +ucode-mod-socket +curl +ca-bundle +tmux
+  # The controller, templates, API, proxy and fast console CGI all run on
+  # ucode, so no Lua runtime, luci-compat bridge or Lua HTTP client is needed.
+  # The socket and ubus/UCI modules are named explicitly instead of being
+  # inherited implicitly.
+  DEPENDS:=+luci-base +ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-ubus +ucode-mod-uloop +ucode-mod-socket +curl +ca-bundle +tmux
   PKGARCH:=all
   URL:=https://github.com/Arthur97172/luci-app-fcc
 endef
@@ -157,14 +156,6 @@ define Package/luci-app-fcc/install
 	$(INSTALL_DATA) ./ucode/template/fcc/popout.ut $(1)/usr/share/ucode/luci/template/fcc/popout.ut
 	$(INSTALL_DIR) $(1)/usr/share/luci/menu.d
 	$(INSTALL_DATA) ./root/usr/share/luci/menu.d/luci-app-fcc.json $(1)/usr/share/luci/menu.d/luci-app-fcc.json
-
-	# Legacy Lua helpers still in use by the legacy Lua views/controller until
-	# Phase 6 deletes them. luasrc/ maps onto /usr/lib/lua/luci/, so
-	# require("luci.fcc.<name>") needs this exact path.
-	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/fcc
-	$(INSTALL_DATA) ./luasrc/fcc/agents.lua $(1)/usr/lib/lua/luci/fcc/agents.lua
-	$(INSTALL_DATA) ./luasrc/fcc/paths.lua $(1)/usr/lib/lua/luci/fcc/paths.lua
-	$(INSTALL_DATA) ./luasrc/fcc/util.lua $(1)/usr/lib/lua/luci/fcc/util.lua
 
 	$(INSTALL_DIR) $(1)/usr/share/rpcd/acl.d
 	$(INSTALL_DATA) ./root/usr/share/rpcd/acl.d/luci-app-fcc.json $(1)/usr/share/rpcd/acl.d/luci-app-fcc.json
