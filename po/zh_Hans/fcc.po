@@ -361,8 +361,8 @@ msgstr "最新"
 msgid "Listening on"
 msgstr "监听于"
 
-msgid "Load"
-msgstr "加载"
+msgid "Load log"
+msgstr "加载日志"
 
 msgid "Loading…"
 msgstr "正在加载…"

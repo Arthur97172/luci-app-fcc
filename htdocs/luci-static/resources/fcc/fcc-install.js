@@ -185,7 +185,7 @@
 	function runDoctor() {
 		var box = FCC.$('#fcc-doctor');
 		box.innerHTML = '';
-		box.appendChild(FCC.el('div', { class: 'fcc-muted', text: FCC._('Running checks…') }));
+		box.appendChild(FCC.el('div', { class: 'fcc-muted fcc-doctor-pending', text: FCC._('Running checks…') }));
 
 		FCC.api('doctor', doctorParams(), { method: 'GET' }).then(function (d) {
 			box.innerHTML = '';

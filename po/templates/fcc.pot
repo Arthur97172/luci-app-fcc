@@ -285,7 +285,7 @@ msgstr ""
 msgid "Listening on"
 msgstr ""
 
-msgid "Load"
+msgid "Load log"
 msgstr ""
 
 msgid "Loading…"

@@ -154,6 +154,30 @@
 	padding-right: var(--section-inset, 1.25rem);
 }
 
+/* A bordered block spans its section when the inset is applied as padding
+ * inside its border: Argon lays the section body out as a flex column, so the
+ * runtime card, the log viewer and the local/LAN switch stretch edge to edge.
+ * Give those boxes a real margin and keep the inset outside the border. */
+.fcc-page .cbi-section-node > #fcc-runtime-state,
+.fcc-page .cbi-section-node > #fcc-info-log,
+.fcc-page .cbi-section-node > .fcc-mode {
+	margin-left: var(--section-inset, 1.25rem);
+	margin-right: var(--section-inset, 1.25rem);
+	padding-left: 0;
+	padding-right: 0;
+}
+
+.fcc-page .cbi-section-node > #fcc-runtime-state {
+	padding-left: 1em;
+	padding-right: 1em;
+}
+
+.fcc-page .cbi-section-node > #fcc-info-log {
+	padding-left: .8em;
+	padding-right: .8em;
+	margin-bottom: 1rem;
+}
+
 /* The Settings form's primary action closes the form, so it ends the row
  * rather than starting it — the left-to-right .cbi-value layout put it under
  * the labels and made the form look unfinished. */
@@ -409,6 +433,10 @@ pre.fcc-log .lvl-warn { color: #ffcc80; }
 
 /* ------------------------------------------------------------------ misc */
 .fcc-checks td:first-child { width: 5em; }
+
+/* The "Running checks…" line stands alone until the report arrives, and the
+ * diagnostics section has no margin under its last line. */
+.fcc-doctor-pending { margin-bottom: 1rem; }
 
 .fcc-progress {
 	height: .5em;

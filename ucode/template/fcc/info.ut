@@ -86,7 +86,7 @@
 					<option value="installer.out">installer.out</option>
 					<option value="fcc-terminal.log">fcc-terminal.log</option>
 				</select>
-				<button id="fcc-info-log-load" class="cbi-button">{{ _("Load") }}</button>
+				<button id="fcc-info-log-load" class="cbi-button">{{ _("Load log") }}</button>
 				<!-- Empties the pane below, not the file the select names: the
 				     button is beside a viewer, and a viewer's control must not
 				     delete evidence. -->
