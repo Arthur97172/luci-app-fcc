@@ -606,9 +606,9 @@ jobs:
         # Section 62: the tag, the release name and the package file name are
         # one string — the release for luci-app-fcc_0.1.1-r2_all.ipk is called
         # 0.1.1-r2 and is tagged 0.1.1-r2. The release number is part of the
-        # name because it is part of the version: a rebuilt package keeps
-        # VERSION and takes a new PKG_RELEASE, and a name carrying only the
-        # first half would put two different packages under one tag.
+        # name because it is part of the version: a new package bumps VERSION
+        # while PKG_RELEASE stays at 1, and a name carrying only the first half
+        # would put two different packages under one tag.
         #
         # scripts/version.sh composes it from ./VERSION and the Makefile's
         # PKG_RELEASE, which are the two places the version lives — the
@@ -694,9 +694,9 @@ jobs:
 
       - name: Delete any release and tag carrying this version
         # A published release is immutable, so a rerun under the same version
-        # has to drop the previous one first. Bumping PKG_RELEASE is a
-        # deliberate act, so the same version twice means the same release
-        # rebuilt — not a second one — and this makes that rerun idempotent
+        # has to drop the previous one first. Bumping VERSION is a deliberate
+        # act, so the same version twice means the same release rebuilt — not
+        # a second one — and this makes that rerun idempotent
         # instead of failing on a tag that already exists. `--cleanup-tag`
         # removes the tag with the release; the API call catches a tag that was
         # left behind without one. Both are allowed to find nothing.

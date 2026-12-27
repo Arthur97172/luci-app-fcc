@@ -471,7 +471,9 @@ shell 后端在 `set -u` 下运行，而 POSIX `sh` 只有一个被所有函数�
 合成软件包的版本，这一个字符串同时用作文件名、tag 和 Release 名；`scripts/version.sh` 是
 唯一合成它的地方，不需要手动打 tag。推送到 `main` 会跑静态检查，用 24.10 和 25.12 的
 x86_64 SDK 各构建一次并各跑一次安装冒烟测试，全部通过才发布，tag 由 workflow 创建。要发
-下一版，改 `PKG_RELEASE` 就够了；同一个版本再次发布是替换而不是新增，PR 永远不触发发布。
+下一版，递增 `VERSION` 的最后一段就够了（2.0.1 → 2.0.2 … → 2.0.9 → 2.1.0），
+`PKG_RELEASE` 保持为 1，因此不会出现 r2、r3 之类的发布号；同一个版本再次发布是替换而不是
+新增，PR 永远不触发发布。
 
 产物只有本软件包：`luci-app-fcc_<version>-r<release>_all.ipk`、
 `luci-app-fcc-<version>-r<release>.apk` 和 `SHA256SUMS`。软件包是 `PKGARCH:=all`（纯 ucode、

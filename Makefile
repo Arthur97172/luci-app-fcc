@@ -16,22 +16,20 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-fcc
-PKG_VERSION:=$(strip $(shell cat $(CURDIR)/VERSION 2>/dev/null || echo 2.0.0))
-# Bumped rather than PKG_VERSION: the package's contents changed while its
-# upstream version did not. Section 62 names the release and its tag after both
-# numbers — the release carrying luci-app-fcc_0.1.1-r4_all.ipk is called
-# 0.1.1-r4 — so a release number is never reused, and every push is a new
-# release rather than the same name over different bytes. Bumping this number is
-# what cuts the next release.
+PKG_VERSION:=$(strip $(shell cat $(CURDIR)/VERSION 2>/dev/null || echo 2.0.1))
+# Section 62 names the release and its tag after the full version — the release
+# carrying luci-app-fcc_2.0.1-r1_all.ipk is called 2.0.1-r1 — so a release
+# number is never reused, and every push is a new release rather than the same
+# name over different bytes.
 #
-# 版本约定：每次提交 PKG_RELEASE +1；
-# 达到 r10 时 PKG_VERSION 末位 +1（如 1.0.4 -> 1.0.5），PKG_RELEASE 重置为 1。
+# 版本约定：每次提交递增 VERSION 的最后一段（如 2.0.1 -> 2.0.2，
+# 2.0.9 之后为 2.1.0），PKG_RELEASE 保持为 1。
+# 包版本形如 2.0.1-r1、2.0.2-r1，不出现 r2、r3 之类的发布号。
 #
-# PKG_VERSION is the ./VERSION file, so "PKG_VERSION 末位 +1" means editing that
-# file and setting this back to 1. scripts/version.sh composes the two into the
-# package name, the git tag and the release name at once, which is why the
+# PKG_VERSION is the ./VERSION file. scripts/version.sh composes the two into
+# the package name, the git tag and the release name at once, which is why the
 # number may not be reused.
-PKG_RELEASE:=7
+PKG_RELEASE:=1
 
 PKG_MAINTAINER:=Arthur97172 <Arthur97172@users.noreply.github.com>
 PKG_LICENSE:=GPL-3.0

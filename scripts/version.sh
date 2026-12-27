@@ -10,11 +10,12 @@
 #
 # This string is the tag, the release name and the package name: one value
 # with three uses, composed here so the three cannot disagree. The workflow
-# tags and publishes under whatever this prints, so bumping PKG_RELEASE is
-# what cuts the next release — there is no tag to type and none to mistype.
+# tags and publishes under whatever this prints, so bumping VERSION is what
+# cuts the next release and PKG_RELEASE stays at 1 — there is no tag to type
+# and none to mistype.
 #
 # Usage:
-#   sh scripts/version.sh    -> 0.1.1-r2
+#   sh scripts/version.sh    -> 2.0.1-r1
 
 set -u
 

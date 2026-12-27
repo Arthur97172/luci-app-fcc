@@ -656,9 +656,11 @@ release name. `scripts/version.sh` is the one place that composes it, and there
 is no tag to push. A push to `main` runs the static checks, builds once against
 the 24.10 SDK and once against the 25.12 SDK, install-smoke-tests each in its
 own release rootfs, and publishes only if all of it passes; the workflow creates
-the tag itself. Bumping `PKG_RELEASE` is what cuts the next release. Publishing
-under a version that already has a release replaces it, so re-running is
-idempotent; a pull request never publishes.
+the tag itself. Bumping the last part of `VERSION` is what cuts the next release
+(2.0.1 → 2.0.2 … → 2.0.9 → 2.1.0), while `PKG_RELEASE` stays at 1, so releases
+such as r2 or r3 never appear. Publishing under a version that already has a
+release replaces it, so re-running is idempotent; a pull request never
+publishes.
 
 The assets are this package alone — `luci-app-fcc_<version>-r<release>_all.ipk`,
 `luci-app-fcc-<version>-r<release>.apk` and `SHA256SUMS`. The package is
