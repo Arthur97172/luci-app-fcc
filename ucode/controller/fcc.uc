@@ -324,6 +324,12 @@ function act_update_runtime(env, http) {
 	jobs.start_job(http, [ "update", "runtime" ], "fcc-update.log", "update");
 };
 
+function act_update_luci(env, http) {
+	if (!api.require_post(http))
+		return;
+	jobs.start_job(http, [ "update", "luci" ], "fcc-update.log", "update");
+};
+
 // ---------------------------------------------------------------------------
 // Server control (policy lives in server.sh)
 // ---------------------------------------------------------------------------
@@ -983,6 +989,7 @@ let ACTIONS = {
 	doctor: act_doctor,
 	update_check: act_update_check,
 	update_runtime: act_update_runtime,
+	update_luci: act_update_luci,
 	config_get: act_config_get,
 	config_set: act_config_set,
 	log: act_log,

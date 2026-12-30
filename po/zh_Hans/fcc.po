@@ -1002,9 +1002,6 @@ msgid ""
 msgstr ""
 "本机需要 ssh-keyscan 才能读取远程主机密钥（软件包 openssh-client-utils）。"
 
-msgid "To upgrade luci-app-fcc itself, run on the router:"
-msgstr "如需升级 luci-app-fcc 本身，请在路由器上执行："
-
 msgid "Trust this host"
 msgstr "信任此主机"
 
@@ -1017,18 +1014,22 @@ msgstr "彻底卸载"
 msgid "Update"
 msgstr "更新"
 
-msgid "Update FCC"
-msgstr "更新 FCC"
+msgid "Update installed — reloading…"
+msgstr "更新已安装 — 正在重新加载…"
+
+msgid "Update luci-app-fcc"
+msgstr "更新 luci-app-fcc"
 
 msgid "Updates"
 msgstr "更新"
 
 msgid ""
-"Updating reinstalls the FCC runtime from upstream. If a step fails, the "
-"previous runtime is put back and your data is left in place."
+"Updating downloads the latest luci-app-fcc package from GitHub Releases, "
+"verifies its SHA-256 checksum, and installs it with the router's package "
+"manager. The FCC runtime is not changed."
 msgstr ""
-"更新会从上游重新安装 FCC。若更新失败，系统会恢复到原先版本，你的数据不会丢"
-"失。"
+"更新会从 GitHub Releases 下载最新的 luci-app-fcc 软件包，校验其 SHA-256 摘"
+"要，并使用路由器的包管理器进行安装。FCC 运行环境不会被更改。"
 
 msgid "Uptime"
 msgstr "运行时间"
@@ -1139,6 +1140,19 @@ msgid ""
 msgstr ""
 "⚠️ 注意：安装时请避免选择“全部智能体”。这会触发大量下载导致进度缓慢，并占用约 "
 "8 GB 存储空间。建议只选择您需要的项分批安装。"
+
+#~ msgid "To upgrade luci-app-fcc itself, run on the router:"
+#~ msgstr "如需升级 luci-app-fcc 本身，请在路由器上执行："
+
+#~ msgid "Update FCC"
+#~ msgstr "更新 FCC"
+
+#~ msgid ""
+#~ "Updating reinstalls the FCC runtime from upstream. If a step fails, the "
+#~ "previous runtime is put back and your data is left in place."
+#~ msgstr ""
+#~ "更新会从上游重新安装 FCC。若更新失败，系统会恢复到原先版本，你的数据不会丢"
+#~ "失。"
 
 #~ msgid "LAN machine:"
 #~ msgstr "局域网主机："

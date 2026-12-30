@@ -107,14 +107,12 @@ make package/luci-app-fcc/compile V=s
 **3. 使用 Agent。** 在 *Web 终端* 页面选择 Agent 并按 **Start**，每个 Agent 的会话命名为
 `fcc-<agent>-NNN`。
 
-**4. 更新。** *安装部署* → **FCC 运行时** → **Check for updates** → **Update FCC**。检查只在
+**4. 更新。** *安装部署* → **Updates** → **Check for updates** → **Update luci-app-fcc**。检查只在
 点按钮时执行，打开或切回标签页不会联网；**彻底卸载**之后的 **Clear record** 同时清掉版本表
-和任务记录（进度条与日志），回到"尚未检查"并禁用 **Update FCC**。更新是一串步骤：检查剩余空间、提示仍打开的终端、
-保存状态、停止服务器、重新安装、校验二进制、重启，最后确认服务器在响应才报告成功。
-
-任何一步失败都会把之前的运行时放回去。旧运行时目录是被*改名*挪到一边的（同一文件系统上
-瞬间完成、不占额外空间），`data/` 是复制的。回滚后日志写 `Previous FCC version restored`，
-或 `FCC Server remains stopped. Please inspect logs.`。LuCI 本身不受影响。
+和任务记录（进度条与日志），回到"尚未检查"并禁用 **Update luci-app-fcc**。更新会从
+GitHub Releases 下载最新的 `luci-app-fcc` 软件包（已安装中文语言包时一并下载），校验发布资产中
+的 SHA-256 摘要，再交给路由器的包管理器（`ipk` 或 `apk`）安装；成功后页面自动刷新以加载新版
+本。此操作不会更改 `/opt/fcc` 下的 FCC 运行时。
 
 ---
 

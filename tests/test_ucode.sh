@@ -87,7 +87,7 @@ test_contract_fixture_is_valid_json() {
 	assert_file "$f"
 	if [ -n "$UCODE_BIN" ]; then
 		out="$("$UCODE_BIN" -e "import * as fs from 'fs'; let d = json(fs.readfile('$f')); if (!d || !d.actions) exit(1); printf('%d', length(d.actions));" 2>&1)"
-		assert_eq "37" "$out" "api-contract.json declares every action"
+		assert_eq "38" "$out" "api-contract.json declares every action"
 	else
 		fail "no ucode interpreter found"
 	fi
@@ -102,7 +102,7 @@ test_fixture_covers_controller_actions() {
 		_n=$((_n + 1))
 		if ! grep -q "\"$_a\": {" "$f"; then _missing="$_missing $_a"; fi
 	done
-	assert_eq "37" "$_n" "ucode controller declares every API action"
+	assert_eq "38" "$_n" "ucode controller declares every API action"
 	assert_eq "" "$(printf '%s' "$_missing" | sed 's/^ //')" \
 		"api-contract.json covers every controller API action"
 }

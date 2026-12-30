@@ -771,9 +771,6 @@ msgstr ""
 msgid "This router needs ssh-keyscan to read the remote host key (package openssh-client-utils)."
 msgstr ""
 
-msgid "To upgrade luci-app-fcc itself, run on the router:"
-msgstr ""
-
 msgid "Trust this host"
 msgstr ""
 
@@ -786,13 +783,16 @@ msgstr ""
 msgid "Update"
 msgstr ""
 
-msgid "Update FCC"
+msgid "Update installed — reloading…"
+msgstr ""
+
+msgid "Update luci-app-fcc"
 msgstr ""
 
 msgid "Updates"
 msgstr ""
 
-msgid "Updating reinstalls the FCC runtime from upstream. If a step fails, the previous runtime is put back and your data is left in place."
+msgid "Updating downloads the latest luci-app-fcc package from GitHub Releases, verifies its SHA-256 checksum, and installs it with the router's package manager. The FCC runtime is not changed."
 msgstr ""
 
 msgid "Uptime"

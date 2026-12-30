@@ -113,10 +113,10 @@
 				<div id="fcc-update-state">{{ _("Not checked yet.") }}</div>
 				<div class="fcc-toolbar">
 					<button id="fcc-update-check" class="cbi-button">{{ _("Check for updates") }}</button>
-					<button id="fcc-update-run" class="cbi-button cbi-button-apply" disabled>{{ _("Update FCC") }}</button>
+					<button id="fcc-update-run" class="cbi-button cbi-button-apply" disabled>{{ _("Update luci-app-fcc") }}</button>
 				</div>
 				<p class="fcc-muted">
-					{{ _("Updating reinstalls the FCC runtime from upstream. If a step fails, the previous runtime is put back and your data is left in place.") }}
+					{{ _("Updating downloads the latest luci-app-fcc package from GitHub Releases, verifies its SHA-256 checksum, and installs it with the router's package manager. The FCC runtime is not changed.") }}
 				</p>
 			</div>
 

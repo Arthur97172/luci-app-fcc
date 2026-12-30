@@ -140,7 +140,7 @@
 						 * succeeded or failed, and a failure is exactly when
 						 * it is least worth reading an old report. */
 						runDoctor();
-						if (onDone) { onDone(); }
+						if (onDone) { onDone(r.lines); }
 					}
 				})
 				.catch(function () { /* keep polling; a blip is not a failure */ });
@@ -269,12 +269,6 @@
 		]);
 		box.appendChild(table);
 
-		if (u.upgrade_command) {
-			box.appendChild(FCC.el('div', { class: 'fcc-note' }, [
-				FCC.el('div', { text: FCC._('To upgrade luci-app-fcc itself, run on the router:') }),
-				FCC.el('pre', { class: 'fcc-log', text: u.upgrade_command })
-			]));
-		}
 		if (!l.checked && l.checked !== 'true') {
 			box.appendChild(FCC.el('div', {
 				class: 'fcc-note warn',
@@ -282,20 +276,15 @@
 			}));
 		}
 
-		/* The button only lights up when the runtime is installed and the check
-		 * says there is something to move to: an enabled "Update FCC" next to
-		 * "up to date" invites a reinstall nobody asked for.
-		 *
-		 * Runtime "installed" is the version string, not a boolean — the check
-		 * reports what it found and null when there is nothing. Testing it for
-		 * `true` was what kept this button disabled after a successful check,
-		 * so pressing it did nothing at all; that is the "no reaction" a click
-		 * used to get. */
-		var installed = f.installed !== null && f.installed !== undefined
-			&& f.installed !== '' && f.installed !== false;
+		/* The update button belongs to luci-app-fcc itself: the check compares
+		 * the installed package version with the latest GitHub release tag.
+		 * It lights only when the installed version is known, the check reached
+		 * GitHub, and the release is newer. */
+		var installed = l.installed !== null && l.installed !== undefined
+			&& l.installed !== '' && l.installed !== false;
 		updateAvailable = installed
-			&& (f.checked === true || f.checked === 'true')
-			&& (f.update_available === true || f.update_available === 'true');
+			&& (l.checked === true || l.checked === 'true')
+			&& (l.update_available === true || l.update_available === 'true');
 		var btn = FCC.$('#fcc-update-run');
 		if (btn) { btn.disabled = !updateAvailable; }
 	}
@@ -311,8 +300,8 @@
 	}
 
 	/* The result lives only in the page. Clearing it puts the block back to the
-	 * state it has before the first check, and takes "Update FCC" with it: the
-	 * button may only be lit by a check the user is looking at. */
+	 * state it has before the first check, and takes "Update luci-app-fcc"
+	 * with it: the button may only be lit by a check the user is looking at. */
 	function clearUpdateRecord() {
 		var box = FCC.$('#fcc-update-state');
 		if (!box) { return; }
@@ -326,10 +315,28 @@
 	function runUpdate() {
 		var btn = FCC.$('#fcc-update-run');
 		if (btn) { btn.disabled = true; }
-		/* The update holds fcc-update.lock, not the install lock; watching the
-		 * wrong one reported "finished" on the first poll, before the update
-		 * had done anything, which is what made the button look inert. */
-		runJobAction('update_runtime', {}, 'update', 'fcc-update.log', clearUpdateRecord);
+		/* Updates luci-app-fcc from the latest GitHub release. The job holds
+		 * fcc-update.lock, not the install lock; watching the wrong one
+		 * reported "finished" on the first poll, before the update had done
+		 * anything, which is what made the button look inert.
+		 *
+		 * A successful install prints OK on its own line. The new package's
+		 * JS and translation files are already on disk, so reload once after
+		 * the job ends to load them; a no-op ("Already up to date") prints no
+		 * OK and stays on the page. */
+		runJobAction('update_luci', {}, 'update', 'fcc-update.log', function (lines) {
+			var ok = (lines || []).some(function (l) {
+				return String(l).trim() === 'OK';
+			});
+			clearUpdateRecord();
+			if (ok) {
+				FCC.notice(FCC.$('#fcc-runtime-status'), 'ok',
+					FCC._('Update installed — reloading…'));
+				window.setTimeout(function () {
+					try { window.location.reload(); } catch (e) {}
+				}, 800);
+			}
+		});
 	}
 
 	/* The record is both leftovers of a run: the job panel below the runtime
@@ -467,9 +474,10 @@
 		 * install to an agent that does not need the failing thing, and is told
 		 * their install is blocked. */
 		if (agentPicker) { agentPicker.addEventListener('change', runDoctor); }
-		/* Both ways of starting an update — the toolbar button and the one under
-		 * the check result — watch the same lock, because the backend holds
-		 * fcc-update.lock for this job and not fcc-install.lock. */
+		/* Both ways of starting a luci-app-fcc update — the toolbar button and
+		 * the one under the check result — run the same job and watch the same
+		 * lock, because the backend holds fcc-update.lock for this job and not
+		 * fcc-install.lock. */
 		FCC.$('#fcc-runtime-update').addEventListener('click', runUpdate);
 		FCC.$('#fcc-runtime-clear').addEventListener('click', clearRecord);
 		FCC.$('#fcc-update-check').addEventListener('click', checkUpdates);

@@ -7819,4 +7819,372 @@ test_apply_runtime_env_survives_an_empty_environment() {
 		"and HOME is derived from the root rather than inherited"
 }
 
+# ---------------------------------------------------------------------------
+# luci-app-fcc self-update (the Update button on 安装部署)
+# ---------------------------------------------------------------------------
+#
+# The button updates the LuCI package, not the FCC runtime: it asks GitHub for
+# the latest release tag, downloads the matching .apk or .ipk (plus the
+# zh-cn language pack when installed), verifies the release asset digest and
+# hands the files to the router's package manager. These fixtures stand in for
+# curl and apk so the whole sequence — parsing, checksum, install call, lock
+# and temp cleanup — is exercised without the network.
+
+# Build the stubbed PATH and release fixture under $SANDBOX. Paths are embedded
+# in the stubs so the snippets run through sh_update() need no extra env.
+luci_update_stubs() {
+	setup_sandbox
+	_lus_bin="$SANDBOX/luci-bin"
+	_lus_bin_opkg="$SANDBOX/luci-bin-opkg"
+	_lus_fix="$SANDBOX/luci-fixture"
+	rm -rf "$_lus_bin" "$_lus_bin_opkg" "$_lus_fix" \
+	       "$SANDBOX/luci-tmp" "$SANDBOX/luci-web" "$SANDBOX/luci-locks"
+	mkdir -p "$_lus_bin" "$_lus_bin_opkg" "$_lus_fix" \
+	         "$SANDBOX/luci-tmp/luci-modulecache" \
+	         "$SANDBOX/luci-web/luci-static/resources/fcc" \
+	         "$SANDBOX/luci-locks"
+	printf 'main package 2.0.2-r1\n' > "$_lus_fix/main.apk"
+	printf 'i18n package 2.0.2-r1\n' > "$_lus_fix/i18n.apk"
+	_lus_main_sha="$(sha256sum "$_lus_fix/main.apk" | awk '{print $1}')"
+	_lus_i18n_sha="$(sha256sum "$_lus_fix/i18n.apk" | awk '{print $1}')"
+	printf '2.0.1\n' > "$_lus_fix/version-installed"
+	printf '{"info": {"version": "6.16.4"}}\n' > "$_lus_fix/pypi.json"
+	: > "$_lus_fix/apk.log"
+	: > "$_lus_fix/opkg.log"
+	: > "$SANDBOX/luci-tmp/luci-indexcache"
+	: > "$SANDBOX/luci-tmp/luci-modulecache/entry"
+	: > "$SANDBOX/luci-web/luci-static/resources/fcc/fcc-install.js"
+	cat > "$_lus_fix/release.json" <<EOF
+{
+  "tag_name": "2.0.2-r1",
+  "assets": [
+    {
+      "name": "luci-app-fcc_2.0.2-r1_all.ipk",
+      "browser_download_url": "https://github.com/Arthur97172/luci-app-fcc/releases/download/2.0.2-r1/luci-app-fcc_2.0.2-r1_all.ipk",
+      "digest": "sha256:$_lus_main_sha"
+    },
+    {
+      "name": "luci-app-fcc-2.0.2-r1.apk",
+      "browser_download_url": "https://github.com/Arthur97172/luci-app-fcc/releases/download/2.0.2-r1/luci-app-fcc-2.0.2-r1.apk",
+      "digest": "sha256:$_lus_main_sha"
+    },
+    {
+      "name": "luci-i18n-fcc-zh-cn-2.0.2-r1.apk",
+      "browser_download_url": "https://github.com/Arthur97172/luci-app-fcc/releases/download/2.0.2-r1/luci-i18n-fcc-zh-cn-2.0.2-r1.apk",
+      "digest": "sha256:$_lus_i18n_sha"
+    },
+    {
+      "name": "luci-i18n-fcc-zh-cn_2.0.2-r1_all.ipk",
+      "browser_download_url": "https://github.com/Arthur97172/luci-app-fcc/releases/download/2.0.2-r1/luci-i18n-fcc-zh-cn_2.0.2-r1_all.ipk",
+      "digest": "sha256:$_lus_i18n_sha"
+    }
+  ]
+}
+EOF
+	cat > "$_lus_bin/curl" <<EOF
+#!/bin/sh
+out=""
+url=""
+while [ \$# -gt 0 ]; do
+	case "\$1" in
+		-o) out="\$2"; shift 2 ;;
+		--proto|-H|--max-time|--retry|--retry-delay|--connect-timeout) shift 2 ;;
+		-*) shift ;;
+		*) url="\$1"; shift ;;
+	esac
+done
+if [ -n "\$out" ]; then
+	case "\$url" in
+		*/luci-i18n-fcc-zh-cn-*.apk) cp "$_lus_fix/i18n.apk" "\$out" ;;
+		*/luci-app-fcc-*.apk) cp "$_lus_fix/main.apk" "\$out" ;;
+		*/luci-i18n-fcc-zh-cn_*.ipk) cp "$_lus_fix/i18n.apk" "\$out" ;;
+		*/luci-app-fcc_*.ipk) cp "$_lus_fix/main.apk" "\$out" ;;
+		*) exit 22 ;;
+	esac
+else
+	case "\$url" in
+		*pypi.org*) cat "$_lus_fix/pypi.json" ;;
+		*) cat "$_lus_fix/release.json" ;;
+	esac
+fi
+EOF
+	cat > "$_lus_bin/apk" <<EOF
+#!/bin/sh
+if [ "\$1" = "info" ]; then
+	[ -f "$_lus_fix/i18n-installed" ] && exit 0
+	exit 1
+fi
+if [ -f "$_lus_fix/install-fail" ]; then
+	printf 'apk: simulated failure\n' >&2
+	exit 1
+fi
+printf '%s\n' "\$*" >> "$_lus_fix/apk.log"
+mkdir -p "$_lus_fix/installed"
+for _lus_a in "\$@"; do
+	case "\$_lus_a" in
+		*.apk|*.ipk) cp "\$_lus_a" "$_lus_fix/installed/" ;;
+	esac
+done
+exit 0
+EOF
+	cp "$_lus_bin/curl" "$_lus_bin_opkg/curl"
+	cat > "$_lus_bin_opkg/opkg" <<EOF
+#!/bin/sh
+if [ "\$1" = "list-installed" ]; then
+	[ -f "$_lus_fix/i18n-installed" ] && printf 'luci-i18n-fcc-zh-cn - 2.0.2-r1\n'
+	exit 0
+fi
+if [ -f "$_lus_fix/install-fail" ]; then
+	printf 'opkg: simulated failure\n' >&2
+	exit 1
+fi
+printf '%s\n' "\$*" >> "$_lus_fix/opkg.log"
+mkdir -p "$_lus_fix/installed-opkg"
+for _lus_a in "\$@"; do
+	case "\$_lus_a" in
+		*.apk|*.ipk) cp "\$_lus_a" "$_lus_fix/installed-opkg/" ;;
+	esac
+done
+exit 0
+EOF
+	chmod +x "$_lus_bin/curl" "$_lus_bin/apk" \
+		"$_lus_bin_opkg/curl" "$_lus_bin_opkg/opkg"
+}
+
+# Run a snippet through sh_update() with the self-update fixture in place and
+# every absolute path pointed at the sandbox.
+luci_update_run_with() {
+	_lurw_bin="$1"
+	_lurw_code="$2"
+	sh_update "$_lurw_bin:$PATH" "$SANDBOX/opt" \
+		"TMP_ROOT='$SANDBOX/luci-tmp'
+		WEB_ROOT='$SANDBOX/luci-web'
+		PACKAGE_VERSION_FILE='$SANDBOX/luci-fixture/no-package-version'
+		FCC_VERSION_FILE='$SANDBOX/luci-fixture/version-installed'
+		FCC_LOCK_DIR='$SANDBOX/luci-locks'
+		FCC_LOCK_FALLBACK_DIR='$SANDBOX/luci-locks'
+		$_lurw_code"
+}
+
+luci_update_run() {
+	luci_update_run_with "$SANDBOX/luci-bin" "$1"
+}
+
+test_luci_self_update_version_helpers() {
+	setup_sandbox
+	_p="$PATH"
+
+	assert_ok "a release tag with revision is valid" \
+		sh_update "$_p" "$SANDBOX/opt" 'luci_version_valid 2.0.2-r1'
+	assert_ok "a base version is valid" \
+		sh_update "$_p" "$SANDBOX/opt" 'luci_version_valid 2.0.2'
+	assert_no "an empty version is invalid" \
+		sh_update "$_p" "$SANDBOX/opt" 'luci_version_valid ""'
+	assert_no "a version carrying extra characters is invalid" \
+		sh_update "$_p" "$SANDBOX/opt" 'luci_version_valid "2.0.2-r1;x"'
+	assert_no "a two-part version is invalid" \
+		sh_update "$_p" "$SANDBOX/opt" 'luci_version_valid 2.0'
+
+	assert_ok "2.0.2-r1 is newer than 2.0.1-r1" \
+		sh_update "$_p" "$SANDBOX/opt" 'luci_ver_gt 2.0.2-r1 2.0.1-r1'
+	assert_no "2.0.2-r1 is not newer than itself" \
+		sh_update "$_p" "$SANDBOX/opt" 'luci_ver_gt 2.0.2-r1 2.0.2-r1'
+	assert_no "2.0.1-r1 is not newer than 2.0.2-r1" \
+		sh_update "$_p" "$SANDBOX/opt" 'luci_ver_gt 2.0.1-r1 2.0.2-r1'
+	assert_ok "2.1.0 is newer than 2.0.9" \
+		sh_update "$_p" "$SANDBOX/opt" 'luci_ver_gt 2.1.0 2.0.9'
+	assert_no "2.0.9 is not newer than 2.1.0" \
+		sh_update "$_p" "$SANDBOX/opt" 'luci_ver_gt 2.0.9 2.1.0'
+	assert_ok "2.0.10 is newer than 2.0.9" \
+		sh_update "$_p" "$SANDBOX/opt" 'luci_ver_gt 2.0.10 2.0.9'
+	assert_ok "2.0.2 is newer than 2.0.1-r1" \
+		sh_update "$_p" "$SANDBOX/opt" 'luci_ver_gt 2.0.2 2.0.1-r1'
+
+	printf '2.0.2-r1\n' > "$SANDBOX/pkgver"
+	printf '2.0.1\n' > "$SANDBOX/legacy-version"
+	printf '2.0.2-r2\n' > "$SANDBOX/rev-version"
+	assert_eq "2.0.2-r1" "$(sh_update "$_p" "$SANDBOX/opt" \
+		"PACKAGE_VERSION_FILE='$SANDBOX/pkgver' installed_luci_package_version")" \
+		"the full version file is preferred"
+	assert_eq "2.0.2-r1" "$(sh_update "$_p" "$SANDBOX/opt" \
+		"PACKAGE_VERSION_FILE='$SANDBOX/pkgver' FCC_VERSION_FILE='$SANDBOX/legacy-version' installed_luci_package_version")" \
+		"and overrides an older base VERSION"
+	assert_eq "2.0.1-r1" "$(sh_update "$_p" "$SANDBOX/opt" \
+		"PACKAGE_VERSION_FILE='$SANDBOX/no-pkgver' FCC_VERSION_FILE='$SANDBOX/legacy-version' installed_luci_package_version")" \
+		"a legacy base-only VERSION gets the fixed -r1 suffix"
+	assert_eq "2.0.2-r2" "$(sh_update "$_p" "$SANDBOX/opt" \
+		"PACKAGE_VERSION_FILE='$SANDBOX/no-pkgver' FCC_VERSION_FILE='$SANDBOX/rev-version' installed_luci_package_version")" \
+		"and a VERSION that already carries -rN is left alone"
+}
+
+test_luci_self_update_parses_release_assets() {
+	luci_update_stubs
+	_lf="$SANDBOX/luci-fixture"
+	_lmain_sha="$(sha256sum "$_lf/main.apk" | awk '{print $1}')"
+	_li18n_sha="$(sha256sum "$_lf/i18n.apk" | awk '{print $1}')"
+
+	assert_eq "2.0.2-r1" "$(sh_update "$PATH" "$SANDBOX/opt" \
+		"release_tag_from_json \"\$(cat '$_lf/release.json')\"")" \
+		"the release tag is read from the pretty-printed JSON"
+	assert_eq "https://github.com/Arthur97172/luci-app-fcc/releases/download/2.0.2-r1/luci-app-fcc-2.0.2-r1.apk" \
+		"$(sh_update "$PATH" "$SANDBOX/opt" \
+		"release_asset_field \"\$(cat '$_lf/release.json')\" luci-app-fcc-2.0.2-r1.apk browser_download_url")" \
+		"the apk download URL is extracted"
+	assert_eq "sha256:$_lmain_sha" \
+		"$(sh_update "$PATH" "$SANDBOX/opt" \
+		"release_asset_field \"\$(cat '$_lf/release.json')\" luci-app-fcc-2.0.2-r1.apk digest")" \
+		"and its digest"
+	assert_eq "https://github.com/Arthur97172/luci-app-fcc/releases/download/2.0.2-r1/luci-i18n-fcc-zh-cn_2.0.2-r1_all.ipk" \
+		"$(sh_update "$PATH" "$SANDBOX/opt" \
+		"release_asset_field \"\$(cat '$_lf/release.json')\" luci-i18n-fcc-zh-cn_2.0.2-r1_all.ipk browser_download_url")" \
+		"the ipk i18n asset URL is extracted"
+	assert_eq "sha256:$_li18n_sha" \
+		"$(sh_update "$PATH" "$SANDBOX/opt" \
+		"release_asset_field \"\$(cat '$_lf/release.json')\" luci-i18n-fcc-zh-cn_2.0.2-r1_all.ipk digest")" \
+		"and its digest"
+	assert_eq "" \
+		"$(sh_update "$PATH" "$SANDBOX/opt" \
+		"release_asset_field \"\$(cat '$_lf/release.json')\" missing.apk digest")" \
+		"an absent asset yields no field"
+}
+
+test_luci_self_update_installs_latest_release() {
+	luci_update_stubs
+	_lf="$SANDBOX/luci-fixture"
+	_lt="$SANDBOX/luci-tmp"
+
+	_out="$(luci_update_run 'cmd_luci')"
+	assert_contains "$_out" 'luci-app-fcc: installed 2.0.1-r1, latest 2.0.2-r1 (apk)' \
+		"the update reports the installed and latest package versions"
+	assert_contains "$_out" 'OK' "the update succeeds"
+	assert_contains "$_out" 'PM=apk' "and reports the package manager"
+	assert_contains "$_out" 'LATEST=2.0.2-r1' "and the release it installed"
+	assert_contains "$(cat "$_lf/apk.log")" 'add --allow-untrusted' \
+		"apk is asked to install the verified local file"
+	assert_contains "$(cat "$_lf/apk.log")" 'luci-app-fcc-2.0.2-r1.apk' \
+		"the main package is passed"
+	assert_not_contains "$(cat "$_lf/apk.log")" 'luci-i18n' \
+		"the language pack is not installed when it is absent"
+	assert_eq "main package 2.0.2-r1" \
+		"$(cat "$_lf/installed/luci-app-fcc-2.0.2-r1.apk")" \
+		"the verified package content reaches the package manager"
+	assert_no "index cache is cleared" test -e "$_lt/luci-indexcache"
+	assert_no "module cache is cleared" test -e "$_lt/luci-modulecache/entry"
+	assert_no "the update lock is released" test -e "$SANDBOX/luci-locks/fcc-update.lock"
+	assert_eq "" "$(ls -d "$_lt"/fcc-luci-update.* 2>/dev/null)" \
+		"the temporary download directory is removed"
+
+	# With the zh-cn language pack installed, both packages are fetched and
+	# handed to apk together.
+	: > "$_lf/apk.log"
+	rm -rf "$_lf/installed"
+	: > "$_lf/i18n-installed"
+	: > "$_lt/luci-indexcache"
+	: > "$_lt/luci-modulecache/entry"
+	_out="$(luci_update_run 'cmd_luci')"
+	assert_contains "$_out" 'OK' "the i18n update succeeds"
+	assert_contains "$(cat "$_lf/apk.log")" 'luci-app-fcc-2.0.2-r1.apk' \
+		"the main package is installed"
+	assert_contains "$(cat "$_lf/apk.log")" 'luci-i18n-fcc-zh-cn-2.0.2-r1.apk' \
+		"and the language pack is installed with it"
+	assert_eq "i18n package 2.0.2-r1" \
+		"$(cat "$_lf/installed/luci-i18n-fcc-zh-cn-2.0.2-r1.apk")" \
+		"with the verified language pack content"
+}
+
+test_luci_self_update_is_a_noop_when_current() {
+	luci_update_stubs
+	_lf="$SANDBOX/luci-fixture"
+	printf '2.0.2-r1\n' > "$_lf/version-installed"
+
+	_out="$(luci_update_run 'cmd_luci')"
+	assert_contains "$_out" 'Already up to date.' \
+		"no install runs when the release tag equals the installed version"
+	assert_not_contains "$_out" 'OK' "and no success marker is printed"
+	assert_eq "" "$(cat "$_lf/apk.log")" "the package manager is not called"
+	assert_no "no package is staged" test -d "$_lf/installed"
+	assert_no "the update lock is released" test -e "$SANDBOX/luci-locks/fcc-update.lock"
+}
+
+test_luci_self_update_rejects_tampered_asset() {
+	luci_update_stubs
+	_lf="$SANDBOX/luci-fixture"
+	_lt="$SANDBOX/luci-tmp"
+	printf 'tampered package\n' > "$_lf/main.apk"
+
+	_out="$(luci_update_run 'cmd_luci')"
+	assert_contains "$_out" 'ERROR=checksum_failed' \
+		"a download whose SHA-256 does not match the release digest is refused"
+	assert_contains "$_out" 'DETAIL=luci-app-fcc-2.0.2-r1.apk' \
+		"and names the failing asset"
+	assert_not_contains "$_out" 'OK' "the update does not report success"
+	assert_eq "" "$(cat "$_lf/apk.log")" "the package manager is not called"
+	assert_no "nothing is staged" test -d "$_lf/installed"
+	assert_no "the update lock is released" test -e "$SANDBOX/luci-locks/fcc-update.lock"
+	assert_eq "" "$(ls -d "$_lt"/fcc-luci-update.* 2>/dev/null)" \
+		"the temporary download directory is removed"
+}
+
+test_luci_self_update_reports_install_failure() {
+	luci_update_stubs
+	_lf="$SANDBOX/luci-fixture"
+	_lt="$SANDBOX/luci-tmp"
+	: > "$_lf/install-fail"
+
+	_out="$(luci_update_run 'cmd_luci')"
+	assert_contains "$_out" 'apk: simulated failure' \
+		"the package manager's output is shown"
+	assert_contains "$_out" 'ERROR=install_failed' \
+		"a failed install is reported as an error"
+	assert_contains "$_out" 'DETAIL=apk: simulated failure' \
+		"with the package manager's reason"
+	assert_not_contains "$_out" 'OK' "the update does not report success"
+	assert_no "the update lock is released" test -e "$SANDBOX/luci-locks/fcc-update.lock"
+	assert_eq "" "$(ls -d "$_lt"/fcc-luci-update.* 2>/dev/null)" \
+		"the temporary download directory is removed"
+}
+
+test_luci_self_update_check_reports_availability() {
+	luci_update_stubs
+	_lf="$SANDBOX/luci-fixture"
+
+	_out="$(luci_update_run 'cmd_check')"
+	assert_contains "$_out" \
+		'"luci_fcc": {"installed": "2.0.1-r1", "latest": "2.0.2-r1", "checked": true, "update_available": true, "source": "https://api.github.com/repos/Arthur97172/luci-app-fcc/releases/latest"}' \
+		"the check compares the installed package version with the latest release tag"
+	assert_contains "$_out" '"fcc_runtime":' \
+		"and still reports the runtime row"
+
+	printf '2.0.2-r1\n' > "$_lf/version-installed"
+	_out="$(luci_update_run 'cmd_check')"
+	assert_contains "$_out" \
+		'"luci_fcc": {"installed": "2.0.2-r1", "latest": "2.0.2-r1", "checked": true, "update_available": false, "source": "https://api.github.com/repos/Arthur97172/luci-app-fcc/releases/latest"}' \
+		"a matching release tag reports no luci-app-fcc update"
+}
+
+test_luci_self_update_uses_opkg_on_legacy_routers() {
+	luci_update_stubs
+	_lf="$SANDBOX/luci-fixture"
+	: > "$_lf/i18n-installed"
+	rm -rf "$_lf/installed-opkg"
+
+	_out="$(luci_update_run_with "$SANDBOX/luci-bin-opkg" 'cmd_luci')"
+	assert_contains "$_out" 'luci-app-fcc: installed 2.0.1-r1, latest 2.0.2-r1 (opkg)' \
+		"opkg routers resolve the ipk release"
+	assert_contains "$_out" 'OK' "the opkg update succeeds"
+	assert_contains "$_out" 'PM=opkg' "and reports opkg"
+	assert_contains "$(cat "$_lf/opkg.log")" 'install' \
+		"opkg is asked to install the verified local files"
+	assert_contains "$(cat "$_lf/opkg.log")" 'luci-app-fcc_2.0.2-r1_all.ipk' \
+		"with the ipk main package"
+	assert_contains "$(cat "$_lf/opkg.log")" 'luci-i18n-fcc-zh-cn_2.0.2-r1_all.ipk' \
+		"and the ipk language pack"
+	assert_eq "main package 2.0.2-r1" \
+		"$(cat "$_lf/installed-opkg/luci-app-fcc_2.0.2-r1_all.ipk")" \
+		"the verified main package content reaches opkg"
+	assert_no "the update lock is released" test -e "$SANDBOX/luci-locks/fcc-update.lock"
+	assert_eq "" "$(ls -d "$SANDBOX/luci-tmp"/fcc-luci-update.* 2>/dev/null)" \
+		"the temporary download directory is removed"
+}
+
 tests_main

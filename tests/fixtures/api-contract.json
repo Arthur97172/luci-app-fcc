@@ -124,6 +124,16 @@
         "log": "fcc-update.log"
       }
     },
+    "update_luci": {
+      "method": "POST",
+      "shape": {
+        "ok": true,
+        "started": true,
+        "pid": "int",
+        "lock": "update",
+        "log": "fcc-update.log"
+      }
+    },
     "job": {
       "method": "GET",
       "shape": {

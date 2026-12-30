@@ -1116,7 +1116,7 @@ if (getenv("FCC_UCODE_PROXY_TEST") != null && getenv("FCC_UCODE_PROXY_TEST") != 
 		q(answers + "/session.answer") + "; else " + pr("{\"ok\":true}") + "; fi\n" +
 		"if [ -f " + q(answers + "/session.fail") + " ]; then exit 1; fi");
 	logging_script(libexec, log, "update",
-		"if [ \"$1\" = \"runtime\" ]; then " + pr("update-done") + "\n" +
+		"if [ \"$1\" = \"runtime\" ] || [ \"$1\" = \"luci\" ]; then " + pr("update-done") + "\n" +
 		"elif [ -f " + q(answers + "/update.answer") + " ]; then cat " +
 		q(answers + "/update.answer") + "\n" +
 		"else " + pr("{\"ok\":true}") + "; fi");
@@ -1257,7 +1257,7 @@ if (getenv("FCC_UCODE_PROXY_TEST") != null && getenv("FCC_UCODE_PROXY_TEST") != 
 	// Every state-changing action refuses GET with the old envelope.
 	let mutating = [
 		"status_refresh", "agent_versions", "install_runtime",
-		"reinstall_runtime", "uninstall_runtime", "update_runtime",
+		"reinstall_runtime", "uninstall_runtime", "update_runtime", "update_luci",
 		"server", "remote_set", "remote_mode", "remote_keygen",
 		"remote_trust", "remote_forget", "remote_test", "remote_control",
 		"session_create", "session_input", "session_resize",
@@ -1881,6 +1881,16 @@ if (getenv("FCC_UCODE_PROXY_TEST") != null && getenv("FCC_UCODE_PROXY_TEST") != 
 		wait_for(update_log, "update-done", 40),
 		sprintf("log=%J", file_text(update_log)));
 	t.eq("ctrl/update_runtime_argv", calls(), "update|runtime|");
+
+	clear_log();
+	r = call_action("update_luci", "POST", {});
+	t.check("ctrl/update_luci_started",
+		r.json != null && r.json.ok == true && r.json.lock == "update" &&
+		r.json.log == "fcc-update.log", sprintf("body=%J", r.body));
+	t.check("ctrl/update_luci_log_written",
+		wait_for(update_log, "update-done", 40),
+		sprintf("log=%J", file_text(update_log)));
+	t.eq("ctrl/update_luci_argv", calls(), "update|luci|");
 
 	let lockpath = jobs.lock_path("install");
 	if (!paths.file_exists(lockpath)) {

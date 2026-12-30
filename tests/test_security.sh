@@ -84,6 +84,7 @@ act_session_input
 act_session_resize
 act_status_refresh
 act_uninstall_runtime
+act_update_luci
 act_update_runtime
 EOF
 }

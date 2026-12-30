@@ -139,21 +139,16 @@ any time; changing the install path does not move an existing runtime.
 **3. Use an agent.** On the *Web Console* page, pick an agent and press
 **Start**. Each agent gets its own session, named `fcc-<agent>-NNN`.
 
-**4. Update.** *Install* → **FCC Runtime** → **Check for updates** →
-**Update FCC**. The check runs only when that button is pressed; opening or
-returning to the tab does not reach the network. **Clear record**, after
-**Uninstall completely**, removes both the version table and the job record —
-progress bar and log — and disables **Update FCC**. The update
-itself is a sequence: it checks free space, warns about open console sessions,
-saves the current state, stops the server, reinstalls, verifies the binary,
-restarts, and confirms the server is answering before reporting success.
-
-If any step fails, the previous runtime is put back. The old runtime tree is
-*renamed* aside rather than copied — instant on one filesystem, no extra space —
-so restoring it needs no download. Your `data/` is copied. After a rollback the
-log says `Previous FCC version restored` or, if the restored server will not
-start, `FCC Server remains stopped. Please inspect logs.` LuCI itself is
-untouched either way.
+**4. Update.** *Install* → **Check for updates** → **Update luci-app-fcc**.
+The check runs only when that button is pressed; opening or returning to the
+tab does not reach the network. **Clear record**, after **Uninstall
+completely**, removes both the version table and the job record — progress bar
+and log — and disables **Update luci-app-fcc**. The update downloads the latest
+`luci-app-fcc` package from GitHub Releases (plus the Chinese language pack
+when it is installed), verifies the asset's SHA-256 digest from the release
+metadata, and installs it with the router's package manager (`ipk` or `apk`);
+the page reloads afterwards to load the new version. The FCC runtime under
+`/opt/fcc` is not changed.
 
 ---
 

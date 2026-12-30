@@ -169,6 +169,9 @@ test_uses_the_shared_version_file() {
 		"PKG_VERSION is read from ./VERSION"
 	assert_contains "$(cat "$MAKEFILE")" '$(INSTALL_DATA) ./VERSION $(1)/usr/share/luci-app-fcc/VERSION' \
 		"VERSION is installed for the runtime to read (section 37)"
+	assert_contains "$(cat "$MAKEFILE")" \
+		'printf '\''%s-r%s\n'\'' "$(PKG_VERSION)" "$(PKG_RELEASE)" > $(1)/usr/share/luci-app-fcc/PACKAGE_VERSION' \
+		"the full package version is installed for the self-update check"
 	# The fallback is what an out-of-tree build reports when VERSION is missing,
 	# and scripts/package-check.sh compares it with the real file. Bumping
 	# VERSION without touching it makes CI fail on a tree that is otherwise
@@ -2265,7 +2268,7 @@ test_basic_information_controls_are_manual_and_named() {
 	assert_contains "$(cat "$_ts_js")" "FCC.\$('#fcc-info-log').textContent = ''" \
 		"and empties the pane rather than any file"
 
-	# Refresh is gone; the block's toolbar is Check for updates and Update FCC.
+	# Refresh is gone; the block's toolbar is Check for updates and Update luci-app-fcc.
 	assert_not_contains "$(cat "$_ts_info")" 'fcc-info-refresh' \
 		"the update section no longer has a Refresh button"
 	assert_not_contains "$(cat "$_ts_js")" 'fcc-info-refresh' \
@@ -2292,7 +2295,7 @@ test_basic_information_controls_are_manual_and_named() {
 	assert_contains "$_ts_updates" 'id="fcc-update-check"' \
 		"Check for updates is in the block's toolbar"
 	assert_contains "$_ts_updates" 'id="fcc-update-run"' \
-		"Update FCC is in the update toolbar"
+		"Update luci-app-fcc is in the update toolbar"
 	_ts_after_update="$(sed -n '/id="fcc-update-run"/,/<\/div>/p' "$_ts_install_view")"
 	# The update toolbar has the two buttons that act on the update; the third
 	# one was a Clear that duplicated the runtime toolbar's, so it is gone.
@@ -2314,24 +2317,34 @@ test_basic_information_controls_are_manual_and_named() {
 		"clearing also drops the pending update"
 	assert_contains "$(cat "$_ts_install_js")" 'btn.disabled = true;' \
 		"and disables Update FCC until a new check"
-	# The runtime's "installed" field is the version string, null when absent.
-	# Testing it for `true` left the button disabled after a check that found
-	# an update, so the click did nothing — the reported bug.
-	assert_not_contains "$(cat "$_ts_install_js")" 'f.installed === true' \
+	# The button follows luci-app-fcc's package version, not the runtime's.
+	# Testing the installed field for `true` left the button disabled after a
+	# check that found an update, so the click did nothing.
+	assert_not_contains "$(cat "$_ts_install_js")" 'l.installed === true' \
 		"the check result's installed field is not treated as a boolean"
-	assert_contains "$(cat "$_ts_install_js")" \
+	assert_not_contains "$(cat "$_ts_install_js")" \
 		"&& (f.update_available === true || f.update_available === 'true');" \
-		"the button lights from a checked, installed runtime with an update"
+		"the button does not light from the runtime's update state"
+	assert_contains "$(cat "$_ts_install_js")" \
+		"&& (l.update_available === true || l.update_available === 'true');" \
+		"the button lights from a checked luci-app-fcc package with an update"
 
 	# The update holds fcc-update.lock, so the page must follow that lock. A
 	# watch on 'install' found nothing on the first poll and reported the job
-	# finished before it had started, which is why Update FCC looked inert.
+	# finished before it had started, which is why the button looked inert.
 	assert_contains "$(cat "$_ts_install_js")" \
-		"runJobAction('update_runtime', {}, 'update', 'fcc-update.log', clearUpdateRecord)" \
-		"the update watches its own lock and clears the record when it ends"
+		"runJobAction('update_luci', {}, 'update', 'fcc-update.log', function (lines)" \
+		"the luci-app-fcc update watches its own lock and clears the record when it ends"
+	assert_contains "$(cat "$_ts_install_js")" "String(l).trim() === 'OK'" \
+		"a successful package install is recognised from the job log"
+	assert_contains "$(cat "$_ts_install_js")" 'window.location.reload()' \
+		"and the page reloads to load the new package's files"
 	assert_not_contains "$(cat "$_ts_install_js")" \
-		"runJobAction('update_runtime', {}, 'install'" \
+		"runJobAction('update_luci', {}, 'install'" \
 		"and never the install lock"
+	assert_not_contains "$(cat "$_ts_install_js")" \
+		"runJobAction('update_runtime'" \
+		"the visible Update buttons no longer update only the FCC runtime"
 	assert_contains "$(cat "$_ts_install_js")" \
 		"FCC.\$('#fcc-runtime-update').addEventListener('click', runUpdate)" \
 		"the runtime toolbar's Update starts the same job"
