@@ -378,6 +378,40 @@ table.fcc-table tr.fcc-row-active { background: rgba(25, 118, 210, .08); }
 	background: #1e1e1e;
 }
 
+/* The function-key row sits at the top of the terminal frame, dark like the
+ * terminal itself. [hidden] is explicit because the row is display:flex. */
+.fcc-term-keys {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: .25em;
+	padding: .35em .45em;
+	background: #252526;
+	border-bottom: 1px solid #3c3c3c;
+}
+
+.fcc-term-keys[hidden] { display: none; }
+
+.fcc-term-key {
+	min-width: 2.25em;
+	padding: .2em .5em;
+	border: 1px solid #4a4a4a;
+	border-radius: 3px;
+	background: #333;
+	color: #d4d4d4;
+	font-family: inherit;
+	font-size: .78rem;
+	line-height: 1.4;
+	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
+	touch-action: manipulation;
+	-webkit-tap-highlight-color: transparent;
+}
+
+.fcc-term-key:hover { background: #3f3f3f; }
+.fcc-term-key:active { background: #4a4a4a; }
+
 #fcc-term {
 	width: 100%;
 	height: 60vh;

@@ -641,6 +641,9 @@ msgstr "终端连接已断开。"
 msgid "Terminal connection lost. Reconnecting…"
 msgstr "终端连接已断开，正在重新连接…"
 
+msgid "Terminal keys"
+msgstr "终端按键"
+
 msgid "Test connection"
 msgstr "测试连接"
 

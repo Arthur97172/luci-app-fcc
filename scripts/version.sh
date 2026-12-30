@@ -15,7 +15,7 @@
 # and none to mistype.
 #
 # Usage:
-#   sh scripts/version.sh    -> 2.0.4-r1
+#   sh scripts/version.sh    -> 2.1.0-r1
 
 set -u
 

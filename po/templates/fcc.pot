@@ -528,6 +528,9 @@ msgstr ""
 msgid "Terminal connection lost. Reconnecting…"
 msgstr ""
 
+msgid "Terminal keys"
+msgstr ""
+
 msgid "Test connection"
 msgstr ""
 

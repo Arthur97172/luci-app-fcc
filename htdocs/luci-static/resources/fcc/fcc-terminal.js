@@ -280,6 +280,7 @@
 		if (state.sessions.some(function (s) { return s.name === state.active; })) { return; }
 		state.active = null;
 		keys.reset();
+		renderKeybar();
 		stopPolling();
 		clearBanner();
 		if (state.term) {
@@ -329,6 +330,51 @@
 	}
 
 	/* ---------------------------------------------------------------- terminal */
+
+	/*
+	 * The function-key row above the terminal.
+	 *
+	 * A touch screen has no Esc or arrow row, so these seven buttons send the
+	 * bytes the corresponding keys would: the escape byte, tab, DEL (the erase
+	 * byte terminals send as 0x7f) and the ANSI cursor sequences. Arrows are
+	 * SS3 in applications that enabled DECCKM (vim, less and other full-screen
+	 * tools) and CSI everywhere else, matching xterm's own keyboard handling.
+	 */
+	var KEY_BYTES = {
+		esc: '\x1b',
+		tab: '\t',
+		del: '\x7f'
+	};
+	var ARROW_FINALS = { up: 'A', down: 'B', left: 'D', right: 'C' };
+
+	function arrowKeysMode() {
+		try {
+			return !!(state.term && state.term.modes
+				&& state.term.modes.applicationCursorKeysMode);
+		} catch (e) {
+			return false;
+		}
+	}
+
+	function keySequence(key) {
+		if (ARROW_FINALS[key]) {
+			return (arrowKeysMode() ? '\x1bO' : '\x1b[') + ARROW_FINALS[key];
+		}
+		return KEY_BYTES[key] || '';
+	}
+
+	function renderKeybar() {
+		var bar = FCC.$('#fcc-term-keys');
+		if (!bar) { return; }
+		bar.hidden = !state.active;
+	}
+
+	function pressKeybarKey(key) {
+		if (!state.active) { return; }
+		var seq = keySequence(key);
+		if (seq) { keys.push(FCC.strToHex(seq)); }
+		if (state.term) { state.term.focus(); }
+	}
 
 	function ensureTerm() {
 		if (state.term) { return; }
@@ -422,6 +468,7 @@
 		state.active = name;
 		clearBanner();
 		renderTabs();
+		renderKeybar();
 		ensureTerm();
 
 		// The pane is resized to this window first: a captured screen is the
@@ -978,6 +1025,7 @@
 			if (state.active === name) {
 				state.active = null;
 				keys.reset();
+						renderKeybar();
 				stopPolling();
 				if (state.term) { state.term.reset(); state.term.write('\r\n[ session closed ]\r\n'); }
 			}
@@ -1003,6 +1051,7 @@
 		FCC.api('session_close_all', {}, { method: 'POST' }).then(function () {
 			state.active = null;
 			keys.reset();
+				renderKeybar();
 			stopPolling();
 			clearBanner();
 			if (state.term) {
@@ -1123,7 +1172,15 @@
 			});
 		}
 
+		var keyButtons = document.querySelectorAll('#fcc-term-keys [data-key]');
+		for (var i = 0; i < keyButtons.length; i++) {
+			keyButtons[i].addEventListener('click', function () {
+				pressKeybarKey(this.getAttribute('data-key'));
+			});
+		}
+
 		ensureTerm();
+		renderKeybar();
 		loadConsole();
 		loadSessions().then(function () {
 			// Re-attach to the most recent session after a page reload.

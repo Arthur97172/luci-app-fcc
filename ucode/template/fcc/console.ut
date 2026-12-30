@@ -67,6 +67,18 @@
 	<div id="fcc-term-banner" class="fcc-term-banner" hidden></div>
 
 	<div class="fcc-term-wrap">
+		<!-- Function keys for touch screens and keyboards without an Esc row. The
+		     bar is hidden until a session is active; fcc-terminal.js shows it and
+		     sends each button through the same queue as typed keystrokes. -->
+		<div id="fcc-term-keys" class="fcc-term-keys" role="toolbar" aria-label="{{ _("Terminal keys") }}" hidden>
+			<button type="button" class="fcc-term-key" data-key="esc">ESC</button>
+			<button type="button" class="fcc-term-key" data-key="tab">TAB</button>
+			<button type="button" class="fcc-term-key" data-key="del">DEL</button>
+			<button type="button" class="fcc-term-key" data-key="up">↑</button>
+			<button type="button" class="fcc-term-key" data-key="down">↓</button>
+			<button type="button" class="fcc-term-key" data-key="left">←</button>
+			<button type="button" class="fcc-term-key" data-key="right">→</button>
+		</div>
 		<div id="fcc-term"></div>
 	</div>
 

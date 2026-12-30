@@ -674,6 +674,79 @@ test_the_console_keeps_no_harness_address_row() {
 		"while the window still finds the address the pane printed"
 }
 
+test_the_console_has_a_function_key_row_above_the_terminal() {
+	# A touch screen has no Esc/Tab/arrow row. The console puts one at the top
+	# of the terminal frame once a session is active, and each button feeds the
+	# same key queue as a typed keystroke.
+	_ts_view="$ROOT/ucode/template/fcc/console.ut"
+	_ts_js="$ROOT/htdocs/luci-static/resources/fcc/fcc-terminal.js"
+	_ts_css="$ROOT/htdocs/luci-static/resources/fcc/fcc.css"
+	_ts_src="$(cat "$_ts_view")"
+	_ts_bar="$(sed -n '/id="fcc-term-keys"/,/<\/div>/p' "$_ts_view")"
+	_ts_jsrc="$(cat "$_ts_js")"
+
+	assert_contains "$_ts_src" 'class="fcc-term-wrap"' \
+		"the console still frames its terminal"
+	assert_contains "$_ts_bar" 'role="toolbar"' \
+		"the key row is a toolbar"
+	assert_contains "$_ts_bar" 'aria-label="{{ _("Terminal keys") }}"' \
+		"and names itself for assistive technology"
+	assert_contains "$_ts_bar" ' hidden>' \
+		"it starts hidden until a session is active"
+	assert_contains "$_ts_bar" 'data-key="esc">ESC</button>' \
+		"with the ESC key"
+	assert_contains "$_ts_bar" 'data-key="tab">TAB</button>' \
+		"TAB"
+	assert_contains "$_ts_bar" 'data-key="del">DEL</button>' \
+		"DEL"
+	assert_contains "$_ts_bar" 'data-key="up">↑</button>' \
+		"up arrow"
+	assert_contains "$_ts_bar" 'data-key="down">↓</button>' \
+		"down arrow"
+	assert_contains "$_ts_bar" 'data-key="left">←</button>' \
+		"left arrow"
+	assert_contains "$_ts_bar" 'data-key="right">→</button>' \
+		"right arrow"
+
+	_ts_order="$(printf '%s\n' "$_ts_bar" | grep -o 'data-key="[a-z]*"' \
+		| sed 's/data-key="//; s/"//' | tr '\n' ' ')"
+	assert_eq "esc tab del up down left right " "$_ts_order" \
+		"the keys are in the requested order"
+	assert_not_contains "$_ts_bar" 'data-key="ctrl"' \
+		"there is no CTRL key in the row"
+	assert_not_contains "$_ts_bar" 'data-key="shift"' \
+		"and no SHIFT key either"
+
+	_ts_keys_at="$(grep -n 'id="fcc-term-keys"' "$_ts_view" | cut -d: -f1)"
+	_ts_term_at="$(grep -n 'id="fcc-term"' "$_ts_view" | cut -d: -f1)"
+	assert_ok "the key row sits above the terminal element" \
+		test -n "$_ts_keys_at" -a -n "$_ts_term_at" -a "$_ts_keys_at" -lt "$_ts_term_at"
+
+	assert_contains "$(cat "$_ts_css")" '.fcc-term-keys {' \
+		"the key row has its own terminal-dark style"
+	assert_contains "$(cat "$_ts_css")" '.fcc-term-keys[hidden] { display: none; }' \
+		"and stays hidden despite being flex"
+
+	assert_contains "$_ts_jsrc" 'function pressKeybarKey(key)' \
+		"the script handles key-row presses"
+	assert_contains "$_ts_jsrc" "document.querySelectorAll('#fcc-term-keys [data-key]')" \
+		"and wires every button"
+	assert_contains "$_ts_jsrc" 'bar.hidden = !state.active' \
+		"the row shows only while a session is active"
+	assert_contains "$_ts_jsrc" 'keys.push(FCC.strToHex(seq))' \
+		"a button sends through the same ordered key queue"
+	assert_contains "$_ts_jsrc" "esc: '\\x1b'," \
+		"ESC sends the escape byte"
+	assert_contains "$_ts_jsrc" "tab: '\\t'," \
+		"TAB sends the tab byte"
+	assert_contains "$_ts_jsrc" "del: '\\x7f'" \
+		"DEL sends the erase byte"
+	assert_contains "$_ts_jsrc" "var ARROW_FINALS = { up: 'A', down: 'B', left: 'D', right: 'C' };" \
+		"the arrows use the ANSI CSI final bytes"
+	assert_contains "$_ts_jsrc" 'applicationCursorKeysMode' \
+		"and honour the terminal's application-cursor-key mode"
+}
+
 test_the_console_follows_the_configured_side() {
 	# The Web Console has no switch of its own. It follows the Configuration
 	# tab's [This router] [LAN] setting, and this check pins the three pieces
