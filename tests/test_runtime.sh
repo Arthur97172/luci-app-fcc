@@ -7849,6 +7849,7 @@ luci_update_stubs() {
 	_lus_i18n_sha="$(sha256sum "$_lus_fix/i18n.apk" | awk '{print $1}')"
 	printf '2.0.1\n' > "$_lus_fix/version-installed"
 	: > "$_lus_fix/curl.log"
+	: > "$_lus_fix/curl-args.log"
 	: > "$_lus_fix/apk.log"
 	: > "$_lus_fix/opkg.log"
 	: > "$SANDBOX/luci-tmp/luci-indexcache"
@@ -7859,21 +7860,25 @@ luci_update_stubs() {
   "tag_name": "2.0.2-r1",
   "assets": [
     {
+      "id": 101,
       "name": "luci-app-fcc_2.0.2-r1_all.ipk",
       "browser_download_url": "https://github.com/Arthur97172/luci-app-fcc/releases/download/2.0.2-r1/luci-app-fcc_2.0.2-r1_all.ipk",
       "digest": "sha256:$_lus_main_sha"
     },
     {
+      "id": 102,
       "name": "luci-app-fcc-2.0.2-r1.apk",
       "browser_download_url": "https://github.com/Arthur97172/luci-app-fcc/releases/download/2.0.2-r1/luci-app-fcc-2.0.2-r1.apk",
       "digest": "sha256:$_lus_main_sha"
     },
     {
+      "id": 103,
       "name": "luci-i18n-fcc-zh-cn-2.0.2-r1.apk",
       "browser_download_url": "https://github.com/Arthur97172/luci-app-fcc/releases/download/2.0.2-r1/luci-i18n-fcc-zh-cn-2.0.2-r1.apk",
       "digest": "sha256:$_lus_i18n_sha"
     },
     {
+      "id": 104,
       "name": "luci-i18n-fcc-zh-cn_2.0.2-r1_all.ipk",
       "browser_download_url": "https://github.com/Arthur97172/luci-app-fcc/releases/download/2.0.2-r1/luci-i18n-fcc-zh-cn_2.0.2-r1_all.ipk",
       "digest": "sha256:$_lus_i18n_sha"
@@ -7885,6 +7890,7 @@ EOF
 #!/bin/sh
 out=""
 url=""
+raw="\$*"
 while [ \$# -gt 0 ]; do
 	case "\$1" in
 		-o) out="\$2"; shift 2 ;;
@@ -7893,13 +7899,19 @@ while [ \$# -gt 0 ]; do
 		*) url="\$1"; shift ;;
 	esac
 done
+printf '%s\n' "\$raw" >> "$_lus_fix/curl-args.log"
 printf '%s\n' "\$url" >> "$_lus_fix/curl.log"
+if [ -f "$_lus_fix/curl-ipv4-fail" ]; then
+	case " \$raw " in
+		*" -4 "*) exit 7 ;;
+	esac
+fi
 if [ -n "\$out" ]; then
 	case "\$url" in
-		*/luci-i18n-fcc-zh-cn-*.apk) cp "$_lus_fix/i18n.apk" "\$out" ;;
-		*/luci-app-fcc-*.apk) cp "$_lus_fix/main.apk" "\$out" ;;
-		*/luci-i18n-fcc-zh-cn_*.ipk) cp "$_lus_fix/i18n.apk" "\$out" ;;
-		*/luci-app-fcc_*.ipk) cp "$_lus_fix/main.apk" "\$out" ;;
+		*/releases/assets/101) cp "$_lus_fix/main.apk" "\$out" ;;
+		*/releases/assets/102) cp "$_lus_fix/main.apk" "\$out" ;;
+		*/releases/assets/103) cp "$_lus_fix/i18n.apk" "\$out" ;;
+		*/releases/assets/104) cp "$_lus_fix/i18n.apk" "\$out" ;;
 		*) exit 22 ;;
 	esac
 else
@@ -8031,6 +8043,10 @@ test_luci_self_update_parses_release_assets() {
 		"$(sh_update "$PATH" "$SANDBOX/opt" \
 		"release_asset_field \"\$(cat '$_lf/release.json')\" luci-app-fcc-2.0.2-r1.apk browser_download_url")" \
 		"the apk download URL is extracted"
+	assert_eq "102" \
+		"$(sh_update "$PATH" "$SANDBOX/opt" \
+		"release_asset_field \"\$(cat '$_lf/release.json')\" luci-app-fcc-2.0.2-r1.apk id")" \
+		"the numeric asset id is extracted even though it precedes the name"
 	assert_eq "sha256:$_lmain_sha" \
 		"$(sh_update "$PATH" "$SANDBOX/opt" \
 		"release_asset_field \"\$(cat '$_lf/release.json')\" luci-app-fcc-2.0.2-r1.apk digest")" \
@@ -8060,7 +8076,7 @@ test_luci_self_update_installs_latest_release() {
 	assert_contains "$_out" 'OK' "the update succeeds"
 	assert_contains "$_out" 'PM=apk' "and reports the package manager"
 	assert_contains "$_out" 'LATEST=2.0.2-r1' "and the release it installed"
-	assert_contains "$(cat "$_lf/apk.log")" 'add --allow-untrusted' \
+	assert_contains "$(cat "$_lf/apk.log")" 'add --no-network --allow-untrusted' \
 		"apk is asked to install the verified local file"
 	assert_contains "$(cat "$_lf/apk.log")" 'luci-app-fcc-2.0.2-r1.apk' \
 		"the main package is passed"
@@ -8103,7 +8119,7 @@ test_luci_self_update_reinstalls_when_current() {
 		"the default action reinstalls the release when it matches the installed version"
 	assert_contains "$_out" 'luci-app-fcc reinstalled:' \
 		"and reports it as a reinstall"
-	assert_contains "$(cat "$_lf/apk.log")" 'add --allow-untrusted --force-reinstall' \
+	assert_contains "$(cat "$_lf/apk.log")" 'add --no-network --allow-untrusted --force-reinstall' \
 		"apk is asked to force-reinstall the verified local package"
 	assert_contains "$(cat "$_lf/apk.log")" 'luci-app-fcc-2.0.2-r1.apk' \
 		"with the release package"
@@ -8251,6 +8267,160 @@ test_luci_self_update_uses_opkg_on_legacy_routers() {
 	assert_no "the update lock is released" test -e "$SANDBOX/luci-locks/fcc-update.lock"
 	assert_eq "" "$(ls -d "$SANDBOX/luci-tmp"/fcc-luci-update.* 2>/dev/null)" \
 		"the temporary download directory is removed"
+}
+
+test_luci_self_update_metadata_curl_is_bounded_and_ipv4_first() {
+	luci_update_stubs
+	_lf="$SANDBOX/luci-fixture"
+
+	_out="$(luci_update_run 'cmd_check')"
+	assert_contains "$_out" '"checked": true' "the check succeeds"
+	_args="$(grep '/releases/latest' "$_lf/curl-args.log")"
+	assert_contains "$_args" '--connect-timeout 5' \
+		"metadata lookup has a short connect timeout"
+	assert_contains "$_args" '--max-time 8' \
+		"and a short overall timeout so the synchronous RPC cannot hang"
+	assert_contains "$_args" ' -4 ' \
+		"metadata lookup tries IPv4 first"
+	assert_contains "$_args" '--proto =https' \
+		"and keeps the HTTPS-only restriction"
+	assert_not_contains "$_args" '--retry' \
+		"metadata lookup does not multiply the timeout with retries"
+}
+
+test_luci_self_update_falls_back_when_metadata_ipv4_fails() {
+	luci_update_stubs
+	_lf="$SANDBOX/luci-fixture"
+	: > "$_lf/curl-ipv4-fail"
+
+	_out="$(luci_update_run 'cmd_check')"
+	assert_contains "$_out" '"checked": true' \
+		"the check still succeeds when the IPv4 attempt fails"
+	assert_eq "2" "$(grep -c '/releases/latest' "$_lf/curl-args.log")" \
+		"the metadata request is retried with the system address family"
+}
+
+test_luci_self_update_downloads_assets_via_api_endpoint() {
+	luci_update_stubs
+	_lf="$SANDBOX/luci-fixture"
+
+	_out="$(luci_update_run 'cmd_luci')"
+	assert_contains "$_out" 'OK' "the update succeeds through the API asset endpoint"
+	assert_contains "$(cat "$_lf/curl.log")" \
+		'https://api.github.com/repos/Arthur97172/luci-app-fcc/releases/assets/102' \
+		"the apk is fetched through its release asset id"
+	assert_not_contains "$(cat "$_lf/curl.log")" '/releases/download/' \
+		"and not through the github.com browser download URL"
+	_dl_args="$(grep '/releases/assets/102' "$_lf/curl-args.log")"
+	assert_contains "$_dl_args" 'Accept: application/octet-stream' \
+		"the download asks the API for the asset bytes"
+	assert_contains "$_dl_args" ' -4 ' \
+		"the asset download tries IPv4 first"
+	assert_contains "$_dl_args" '--connect-timeout 12' \
+		"with a dedicated connect timeout"
+	assert_contains "$_dl_args" '--max-time 180' \
+		"and a longer timeout for slow router uplinks"
+	assert_contains "$_dl_args" '--proto =https' \
+		"while keeping HTTPS-only redirects"
+}
+
+test_luci_self_update_asset_download_falls_back_from_ipv4() {
+	luci_update_stubs
+	_lf="$SANDBOX/luci-fixture"
+	: > "$_lf/curl-ipv4-fail"
+
+	_out="$(luci_update_run 'cmd_luci')"
+	assert_contains "$_out" 'OK' \
+		"the update succeeds when the IPv4 asset download attempt fails"
+	assert_eq "2" "$(grep -c '/releases/assets/102' "$_lf/curl-args.log")" \
+		"the asset download is retried with the system address family"
+}
+
+test_luci_self_update_refuses_missing_asset_digest() {
+	luci_update_stubs
+	_lf="$SANDBOX/luci-fixture"
+	sed 's/"digest": "sha256:.*"/"digest": null/' "$_lf/release.json" > "$_lf/release.tmp"
+	mv "$_lf/release.tmp" "$_lf/release.json"
+
+	_out="$(luci_update_run 'cmd_luci')"
+	assert_contains "$_out" 'ERROR=checksum_missing' \
+		"an asset without a verifiable digest is refused before download"
+	assert_contains "$_out" 'DETAIL=luci-app-fcc-2.0.2-r1.apk' \
+		"and the failing asset is named"
+	assert_not_contains "$(cat "$_lf/curl.log")" '/releases/assets/' \
+		"no unverifiable package is downloaded"
+	assert_eq "" "$(cat "$_lf/apk.log")" "and the package manager is not called"
+}
+
+test_luci_self_update_skips_missing_i18n_asset() {
+	luci_update_stubs
+	_lf="$SANDBOX/luci-fixture"
+	: > "$_lf/i18n-installed"
+	sed '/"name": "luci-i18n-fcc-zh-cn-2.0.2-r1.apk"/,+3d' "$_lf/release.json" > "$_lf/release.tmp"
+	mv "$_lf/release.tmp" "$_lf/release.json"
+
+	_out="$(luci_update_run 'cmd_luci')"
+	assert_contains "$_out" 'OK' \
+		"a missing optional language asset does not fail the main package update"
+	assert_contains "$_out" 'WARNING:' \
+		"the job log records that the language pack was skipped"
+	assert_contains "$(cat "$_lf/apk.log")" 'luci-app-fcc-2.0.2-r1.apk' \
+		"the main package is installed"
+	assert_not_contains "$(cat "$_lf/apk.log")" 'luci-i18n' \
+		"without passing a nonexistent language package"
+}
+
+test_luci_self_update_parses_release_assets_with_jsonfilter() {
+	command -v python3 >/dev/null 2>&1 || { skip "no python3 — cannot emulate jsonfilter"; return 0; }
+	luci_update_stubs
+	_lf="$SANDBOX/luci-fixture"
+	_jfb="$SANDBOX/luci-jsonfilter-bin"
+	mkdir -p "$_jfb"
+	cat > "$_jfb/jsonfilter" <<'EOF'
+#!/bin/sh
+expr=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-e) expr="$2"; shift 2 ;;
+		*) shift ;;
+	esac
+done
+python3 -c '
+import json, re, sys
+expr = sys.argv[1]
+data = json.load(sys.stdin)
+m = re.fullmatch(r"@\.assets\[(\d+)\]\.([A-Za-z0-9_]+)", expr)
+if m:
+    idx = int(m.group(1))
+    if idx >= len(data.get("assets", [])):
+        sys.exit(1)
+    val = data["assets"][idx].get(m.group(2))
+elif expr == "@.tag_name":
+    val = data.get("tag_name")
+else:
+    sys.exit(1)
+if val is None:
+    sys.exit(1)
+print(val)
+' "$expr"
+EOF
+	chmod +x "$_jfb/jsonfilter"
+	# Compacting the fixture proves the jsonfilter path does not depend on
+	# GitHub's pretty-printing, unlike the line-oriented shell fallback.
+	tr -d '\n' < "$_lf/release.json" > "$_lf/release.compact.json"
+	assert_eq "2.0.2-r1" \
+		"$(sh_update "$_jfb:$PATH" "$SANDBOX/opt" \
+		"release_tag_from_json \"\$(cat '$_lf/release.compact.json')\"")" \
+		"the tag is read from compact JSON through jsonfilter"
+	assert_eq "102" \
+		"$(sh_update "$_jfb:$PATH" "$SANDBOX/opt" \
+		"release_asset_field \"\$(cat '$_lf/release.compact.json')\" luci-app-fcc-2.0.2-r1.apk id")" \
+		"the apk asset id is read through jsonfilter"
+	assert_eq "$(sha256sum "$_lf/main.apk" | awk '{print $1}')" \
+		"$(sh_update "$_jfb:$PATH" "$SANDBOX/opt" \
+		"release_asset_field \"\$(cat '$_lf/release.compact.json')\" luci-app-fcc-2.0.2-r1.apk digest" \
+		| sed 's/^sha256://')" \
+		"and its digest"
 }
 
 tests_main

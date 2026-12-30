@@ -29,18 +29,42 @@ set -u
 ROOT="$(fcc_root)"
 LOG="fcc-update.log"
 
-RELEASES_API_URL="${FCC_LUCI_RELEASES_URL:-https://api.github.com/repos/Arthur97172/luci-app-fcc/releases/latest}"
 PKG_NAME="luci-app-fcc"
 PKG_REPO="Arthur97172/luci-app-fcc"
+API_REPO_URL="${FCC_LUCI_API_REPO_URL:-https://api.github.com/repos/${PKG_REPO}}"
+RELEASES_API_URL="${FCC_LUCI_RELEASES_URL:-${API_REPO_URL}/releases/latest}"
+ASSETS_API_URL="${FCC_LUCI_ASSETS_API_URL:-${API_REPO_URL}/releases/assets}"
 I18N_PKG_NAME="luci-i18n-fcc-zh-cn"
 PACKAGE_VERSION_FILE="${FCC_PACKAGE_VERSION_FILE:-/usr/share/luci-app-fcc/PACKAGE_VERSION}"
 TMP_ROOT="${FCC_TMP_ROOT:-/tmp}"
 WEB_ROOT="${FCC_WEB_ROOT:-/www}"
 
-CURL_OPTS="--fail --silent --show-error --location --proto =https --tlsv1.2 --max-time 30 --retry 2 --retry-delay 2"
 UPDATE_USER_AGENT="luci-app-fcc-update"
 
 have_curl() { command -v curl >/dev/null 2>&1; }
+
+# Metadata is fetched inside a synchronous RPC (`update.sh check`), so it gets a
+# short connect/overall budget and no retries: retries multiply the wait and
+# leave the LuCI page hanging on a dual-stack router whose IPv6 route is dead.
+# IPv4 is tried first, then the system's default address family.
+fetch_curl() {
+	curl -fsSL -4 --proto =https --tlsv1.2 \
+		--connect-timeout 5 --max-time 8 "$@" 2>/dev/null ||
+	curl -fsSL --proto =https --tlsv1.2 \
+		--connect-timeout 5 --max-time 8 "$@" 2>/dev/null
+}
+
+# Release assets are much larger than the metadata JSON and router uplinks can
+# be slow, so downloads get a longer budget and one retry. Same IPv4-first
+# fallback as metadata for stuck dual-stack links.
+fetch_asset_curl() {
+	curl -fsSL -4 --proto =https --tlsv1.2 \
+		--connect-timeout 12 --max-time 180 --retry 1 --retry-delay 1 \
+		"$@" 2>/dev/null ||
+	curl -fsSL --proto =https --tlsv1.2 \
+		--connect-timeout 12 --max-time 180 --retry 1 --retry-delay 1 \
+		"$@" 2>/dev/null
+}
 
 # ---------------------------------------------------------------------------
 # Package manager (opkg on 24.10, apk on 25.12)
@@ -109,9 +133,32 @@ installed_luci_package_version() {
 	printf '%s' "$_ilv_v"
 }
 
-# Extract one top-level quoted field from the pretty-printed GitHub JSON.
+# The GitHub API may report an unset asset digest as null (older releases
+# predate asset digests), so a value is usable only when it is an explicit
+# sha256:<64 hex digits> string.
+luci_digest_valid() {
+	case "$1" in
+		sha256:*) : ;;
+		*) return 1 ;;
+	esac
+	_ldv_hex="${1#sha256:}"
+	printf '%s\n' "$_ldv_hex" | grep -Eq '^[0-9A-Fa-f]{64}$'
+}
+
+# Extract the release tag. Prefer jsonfilter when the router has it, because it
+# works for both pretty-printed and compact JSON; the sed fallback covers hosts
+# without jsonfilter.
 release_tag_from_json() {
-	printf '%s\n' "$1" \
+	_rtj_json="$1"
+	if command -v jsonfilter >/dev/null 2>&1; then
+		_rtj_tag="$(printf '%s' "$_rtj_json" \
+			| jsonfilter -e '@.tag_name' 2>/dev/null || true)"
+		case "$_rtj_tag" in
+			''|null) : ;;
+			*) printf '%s\n' "$_rtj_tag"; return 0 ;;
+		esac
+	fi
+	printf '%s\n' "$_rtj_json" \
 		| sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
 		| head -n1
 }
@@ -119,32 +166,77 @@ release_tag_from_json() {
 # Extract a field from the asset object whose "name" is $2.
 release_asset_field() {
 	# release_asset_field <json> <asset-name> <field>
-	# The release JSON is pretty-printed (one member per line); a small state
-	# machine remembers the current asset's "name" and picks the wanted member.
-	printf '%s\n' "$1" | awk -v want="$2" -v field="$3" '
-		{
-			if (match($0, /^[ \t]*"name"[ \t]*:/)) {
-				line = $0
-				sub(/^[^:]*:[ \t]*"/, "", line)
-				sub(/".*$/, "", line)
-				cur = line
+	_raf_json="$1"; _raf_name="$2"; _raf_field="$3"
+	case "$_raf_field" in
+		id|name|digest|browser_download_url) : ;;
+		*) return 0 ;;
+	esac
+	# jsonfilter is the robust path: GitHub's asset objects do not promise any
+	# particular member order (id precedes name in the real API), and release
+	# JSON can be compact. Walk the assets array until the named asset appears.
+	if command -v jsonfilter >/dev/null 2>&1; then
+		_raf_i=0
+		while [ "$_raf_i" -lt 500 ]; do
+			_raf_cur="$(printf '%s' "$_raf_json" \
+				| jsonfilter -e "@.assets[${_raf_i}].name" 2>/dev/null || true)"
+			[ -n "$_raf_cur" ] || break
+			if [ "$_raf_cur" = "$_raf_name" ]; then
+				_raf_val="$(printf '%s' "$_raf_json" \
+					| jsonfilter -e "@.assets[${_raf_i}].${_raf_field}" 2>/dev/null || true)"
+				case "$_raf_val" in
+					''|null) return 0 ;;
+				esac
+				printf '%s\n' "$_raf_val"
+				return 0
+			fi
+			_raf_i=$((_raf_i + 1))
+		done
+		return 0
+	fi
+	# Fallback for hosts without jsonfilter. The release JSON is pretty-printed
+	# (one member per line). Remember an "id" seen before "name" so fields are
+	# found regardless of member order in the asset object.
+	printf '%s\n' "$_raf_json" | awk -v want="$_raf_name" -v field="$_raf_field" '
+		/^[ \t]*\{/ { cur = ""; pending_id = ""; next }
+		match($0, /^[ \t]*"id"[ \t]*:/) {
+			line = $0
+			sub(/^[^:]*:[ \t]*/, "", line)
+			gsub(/[" ,\r]/, "", line)
+			pending_id = line
+			next
+		}
+		match($0, /^[ \t]*"name"[ \t]*:/) {
+			line = $0
+			sub(/^[^:]*:[ \t]*/, "", line)
+			sub(/^"/, "", line)
+			sub(/".*$/, "", line)
+			cur = line
+			if (cur == want) {
+				if (field == "id" && pending_id != "") { print pending_id; exit }
+				if (field == "name") { print cur; exit }
 			}
-			if (cur == want && index($0, "\"" field "\"") > 0) {
-				line = $0
-				sub(/^[^:]*:[ \t]*"/, "", line)
+			next
+		}
+		cur == want && index($0, "\"" field "\"") > 0 {
+			line = $0
+			sub(/^[^:]*:[ \t]*/, "", line)
+			if (line ~ /^"/) {
+				sub(/^"/, "", line)
 				sub(/".*$/, "", line)
-				print line
-				exit
+			} else {
+				sub(/[,\r].*$/, "", line)
 			}
+			print line
+			exit
 		}'
 }
 
 fetch_release_json() {
 	have_curl || return 1
-	_frj_json="$(curl $CURL_OPTS \
+	_frj_json="$(fetch_curl \
 		-H 'Accept: application/vnd.github+json' \
 		-H "User-Agent: $UPDATE_USER_AGENT" \
-		"$RELEASES_API_URL" 2>/dev/null)" || return 1
+		"$RELEASES_API_URL")" || return 1
 	[ -n "$_frj_json" ] || return 1
 	printf '%s' "$_frj_json"
 }
@@ -296,21 +388,20 @@ luci_cleanup() {
 download_luci_asset() {
 	# download_luci_asset <url> <dest> <name> <digest>
 	_dla_url="$1"; _dla_dest="$2"; _dla_name="$3"; _dla_digest="$4"
-	if ! curl -fsSL --proto =https --tlsv1.2 --retry 2 --retry-delay 2 \
-		--connect-timeout 10 --max-time 120 \
+	luci_digest_valid "$_dla_digest" \
+		|| { luci_fail checksum_missing "$_dla_name"; return 1; }
+	# GitHub's API asset endpoint streams the asset bytes when asked for
+	# application/octet-stream and redirects to the CDN itself, so the download
+	# never depends on the browser_download_url host from the release metadata.
+	if ! fetch_asset_curl \
+		-H 'Accept: application/octet-stream' \
 		-H "User-Agent: $UPDATE_USER_AGENT" \
-		-o "$_dla_dest" "$_dla_url" 2>/dev/null; then
+		-o "$_dla_dest" "$_dla_url"; then
 		luci_fail download_failed "$_dla_name"
 		return 1
 	fi
 	[ -s "$_dla_dest" ] || { luci_fail download_failed "$_dla_name"; return 1; }
-	_dla_hex=""
-	case "$_dla_digest" in
-		sha256:*) _dla_hex="${_dla_digest#sha256:}" ;;
-		*)        _dla_hex="" ;;
-	esac
-	printf '%s\n' "$_dla_hex" | grep -Eq '^[0-9A-Fa-f]{64}$' \
-		|| { luci_fail checksum_failed "$_dla_name"; return 1; }
+	_dla_hex="${_dla_digest#sha256:}"
 	_dla_want="$(printf '%s' "$_dla_hex" | tr 'A-F' 'a-f')"
 	_dla_got="$(sha256sum "$_dla_dest" 2>/dev/null | awk '{print $1}')"
 	[ -n "$_dla_got" ] && [ "$_dla_got" = "$_dla_want" ] \
@@ -408,26 +499,46 @@ cmd_luci() {
 		_clu_main_name="luci-app-fcc_${_clu_tag}_all.ipk"
 		_clu_i18n_name="${I18N_PKG_NAME}_${_clu_tag}_all.ipk"
 	fi
-	_clu_main_url="$(release_asset_field "$_clu_json" "$_clu_main_name" browser_download_url)"
+	_clu_main_id="$(release_asset_field "$_clu_json" "$_clu_main_name" id)"
 	_clu_main_digest="$(release_asset_field "$_clu_json" "$_clu_main_name" digest)"
-	_clu_expected="https://github.com/${PKG_REPO}/releases/download/${_clu_tag}/${_clu_main_name}"
-	if [ "$_clu_main_url" != "$_clu_expected" ]; then
+	case "$_clu_main_id" in
+		''|*[!0-9]*)
+			luci_cleanup
+			trap - EXIT INT TERM HUP
+			luci_fail asset_missing "$_clu_main_name"
+			return 1
+			;;
+	esac
+	if ! luci_digest_valid "$_clu_main_digest"; then
 		luci_cleanup
 		trap - EXIT INT TERM HUP
-		luci_fail asset_missing "$_clu_main_name"
+		luci_fail checksum_missing "$_clu_main_name"
 		return 1
 	fi
+	_clu_main_url="${ASSETS_API_URL}/${_clu_main_id}"
+
 	_clu_i18n_url=""
 	_clu_i18n_digest=""
 	if [ "$_clu_i18n" -eq 1 ]; then
-		_clu_i18n_url="$(release_asset_field "$_clu_json" "$_clu_i18n_name" browser_download_url)"
+		_clu_i18n_id="$(release_asset_field "$_clu_json" "$_clu_i18n_name" id)"
 		_clu_i18n_digest="$(release_asset_field "$_clu_json" "$_clu_i18n_name" digest)"
-		_clu_expected="https://github.com/${PKG_REPO}/releases/download/${_clu_tag}/${_clu_i18n_name}"
-		if [ "$_clu_i18n_url" != "$_clu_expected" ]; then
-			luci_cleanup
-			trap - EXIT INT TERM HUP
-			luci_fail asset_missing "$_clu_i18n_name"
-			return 1
+		_clu_i18n_ok=1
+		case "$_clu_i18n_id" in
+			''|*[!0-9]*)
+				printf 'WARNING: language pack asset %s is missing from release %s; skipping it\n' \
+					"$_clu_i18n_name" "$_clu_tag"
+				_clu_i18n_ok=0
+				;;
+		esac
+		if [ "$_clu_i18n_ok" -eq 1 ] && ! luci_digest_valid "$_clu_i18n_digest"; then
+			printf 'WARNING: language pack asset %s has no verifiable digest; skipping it\n' \
+				"$_clu_i18n_name"
+			_clu_i18n_ok=0
+		fi
+		if [ "$_clu_i18n_ok" -eq 1 ]; then
+			_clu_i18n_url="${ASSETS_API_URL}/${_clu_i18n_id}"
+		else
+			_clu_i18n=0
 		fi
 	fi
 
@@ -459,10 +570,13 @@ cmd_luci() {
 	set -- "$_clu_main_file"
 	if [ -n "$_clu_i18n_file" ]; then set -- "$@" "$_clu_i18n_file"; fi
 	if [ "$_clu_pm" = "apk" ]; then
+		# --no-network: the verified files were just downloaded into a local
+		# temp directory. Without it apk may still try to refresh indexes,
+		# which hangs on routers whose uplink has no usable route.
 		if [ "$_clu_force" -eq 1 ]; then
-			_clu_out="$(apk add --allow-untrusted --force-reinstall "$@" 2>&1)"
+			_clu_out="$(apk add --no-network --allow-untrusted --force-reinstall "$@" 2>&1)"
 		else
-			_clu_out="$(apk add --allow-untrusted "$@" 2>&1)"
+			_clu_out="$(apk add --no-network --allow-untrusted "$@" 2>&1)"
 		fi
 		_clu_rc=$?
 	else

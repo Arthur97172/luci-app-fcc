@@ -16,7 +16,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-fcc
-PKG_VERSION:=$(strip $(shell cat $(CURDIR)/VERSION 2>/dev/null || echo 2.0.3))
+PKG_VERSION:=$(strip $(shell cat $(CURDIR)/VERSION 2>/dev/null || echo 2.0.4))
 # Section 62 names the release and its tag after the full version — the release
 # carrying luci-app-fcc_2.0.1-r1_all.ipk is called 2.0.1-r1 — so a release
 # number is never reused, and every push is a new release rather than the same
@@ -68,7 +68,7 @@ define Package/luci-app-fcc
   # ucode, so no Lua runtime, luci-compat bridge or Lua HTTP client is needed.
   # The socket and ubus/UCI modules are named explicitly instead of being
   # inherited implicitly.
-  DEPENDS:=+luci-base +ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-ubus +ucode-mod-uloop +ucode-mod-socket +curl +ca-bundle +tmux
+  DEPENDS:=+luci-base +ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-ubus +ucode-mod-uloop +ucode-mod-socket +curl +ca-bundle +jsonfilter +tmux
   PKGARCH:=all
   URL:=https://github.com/Arthur97172/luci-app-fcc
 endef
@@ -161,7 +161,7 @@ define Package/luci-app-fcc/install
 	$(INSTALL_DIR) $(1)/usr/share/luci-app-fcc
 	$(INSTALL_DATA) ./VERSION $(1)/usr/share/luci-app-fcc/VERSION
 	# Full package version, release suffix included, used by the self-update
-	# check to compare against the GitHub release tag (2.0.3-r1).
+	# check to compare against the GitHub release tag (2.0.4-r1).
 	printf '%s-r%s\n' "$(PKG_VERSION)" "$(PKG_RELEASE)" > $(1)/usr/share/luci-app-fcc/PACKAGE_VERSION
 	$(INSTALL_DATA) ./root/usr/share/luci-app-fcc/agents.conf $(1)/usr/share/luci-app-fcc/agents.conf
 	$(INSTALL_DATA) ./root/usr/share/luci-app-fcc/runtime.conf $(1)/usr/share/luci-app-fcc/runtime.conf
