@@ -174,6 +174,9 @@ msgstr ""
 msgid "Could not read the one-time setup."
 msgstr ""
 
+msgid "Current version is newer than latest release. Downgrade and reinstall?"
+msgstr ""
+
 msgid "Custom directory"
 msgstr ""
 
@@ -267,10 +270,16 @@ msgstr ""
 msgid "Install path"
 msgstr ""
 
+msgid "Install update"
+msgstr ""
+
 msgid "Installation is blocked until the failed checks pass."
 msgstr ""
 
 msgid "Installed"
+msgstr ""
+
+msgid "Installing downloads the latest luci-app-fcc package from GitHub Releases, verifies its SHA-256 checksum, and installs or reinstalls it with the router's package manager. The FCC runtime is not changed."
 msgstr ""
 
 msgid "LAN"
@@ -304,6 +313,9 @@ msgid "Logs"
 msgstr ""
 
 msgid "LuCI App"
+msgstr ""
+
+msgid "LuCI Update"
 msgstr ""
 
 msgid "Malformed response from the router"
@@ -373,6 +385,9 @@ msgid "Platform"
 msgstr ""
 
 msgid "Port"
+msgstr ""
+
+msgid "Project URL"
 msgstr ""
 
 msgid "Reading the block from the router…"
@@ -784,15 +799,6 @@ msgid "Update"
 msgstr ""
 
 msgid "Update installed — reloading…"
-msgstr ""
-
-msgid "Update luci-app-fcc"
-msgstr ""
-
-msgid "Updates"
-msgstr ""
-
-msgid "Updating downloads the latest luci-app-fcc package from GitHub Releases, verifies its SHA-256 checksum, and installs it with the router's package manager. The FCC runtime is not changed."
 msgstr ""
 
 msgid "Uptime"

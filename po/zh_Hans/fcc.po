@@ -228,6 +228,9 @@ msgstr "无法连接到会话："
 msgid "Could not read the one-time setup."
 msgstr "无法读取一次性准备命令。"
 
+msgid "Current version is newer than latest release. Downgrade and reinstall?"
+msgstr "当前版本高于最新 Release，将降级并重新安装，是否继续？"
+
 msgid "Custom directory"
 msgstr "自定义目录"
 
@@ -343,11 +346,22 @@ msgstr "请先安装一个智能体（安装部署 → FCC 运行时）。"
 msgid "Install path"
 msgstr "安装路径"
 
+msgid "Install update"
+msgstr "安装更新"
+
 msgid "Installation is blocked until the failed checks pass."
 msgstr "在未通过的检查项通过之前，安装已被阻止。"
 
 msgid "Installed"
 msgstr "已安装"
+
+msgid ""
+"Installing downloads the latest luci-app-fcc package from GitHub Releases, "
+"verifies its SHA-256 checksum, and installs or reinstalls it with the "
+"router's package manager. The FCC runtime is not changed."
+msgstr ""
+"安装更新会从 GitHub Releases 下载最新的 luci-app-fcc 软件包，校验其 SHA-256 "
+"摘要，并使用路由器的包管理器进行安装或重新安装。FCC 运行环境不会被更改。"
 
 msgid "LAN"
 msgstr "局域网"
@@ -381,6 +395,9 @@ msgstr "日志"
 
 msgid "LuCI App"
 msgstr "LuCI 应用"
+
+msgid "LuCI Update"
+msgstr "LuCI 更新"
 
 msgid "Malformed response from the router"
 msgstr "路由器返回的响应无法解析"
@@ -465,6 +482,9 @@ msgstr "平台"
 
 msgid "Port"
 msgstr "端口"
+
+msgid "Project URL"
+msgstr "项目地址"
 
 msgid "Reading the block from the router…"
 msgstr "正在从路由器读取这段内容…"
@@ -1017,20 +1037,6 @@ msgstr "更新"
 msgid "Update installed — reloading…"
 msgstr "更新已安装 — 正在重新加载…"
 
-msgid "Update luci-app-fcc"
-msgstr "更新 luci-app-fcc"
-
-msgid "Updates"
-msgstr "更新"
-
-msgid ""
-"Updating downloads the latest luci-app-fcc package from GitHub Releases, "
-"verifies its SHA-256 checksum, and installs it with the router's package "
-"manager. The FCC runtime is not changed."
-msgstr ""
-"更新会从 GitHub Releases 下载最新的 luci-app-fcc 软件包，校验其 SHA-256 摘"
-"要，并使用路由器的包管理器进行安装。FCC 运行环境不会被更改。"
-
 msgid "Uptime"
 msgstr "运行时间"
 
@@ -1140,6 +1146,12 @@ msgid ""
 msgstr ""
 "⚠️ 注意：安装时请避免选择“全部智能体”。这会触发大量下载导致进度缓慢，并占用约 "
 "8 GB 存储空间。建议只选择您需要的项分批安装。"
+
+#~ msgid "Updates"
+#~ msgstr "更新"
+
+#~ msgid "Update luci-app-fcc"
+#~ msgstr "更新 luci-app-fcc"
 
 #~ msgid "To upgrade luci-app-fcc itself, run on the router:"
 #~ msgstr "如需升级 luci-app-fcc 本身，请在路由器上执行："

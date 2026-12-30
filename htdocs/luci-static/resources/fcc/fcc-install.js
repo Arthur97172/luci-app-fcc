@@ -23,7 +23,7 @@
 
 	var jobTimer = null;
 	var jobStart = 0;
-	var updateAvailable = false;
+	var updateInfo = null;
 	/* The runtime card's poll (see pollStatus). Kept apart from jobTimer: that
 	 * one watches an install and stops with it, this one lives as long as the
 	 * page does. */
@@ -227,11 +227,32 @@
 	 * runtime they describe. Checking is manual: the block opens at "Not
 	 * checked yet" and reaches the network only when the button is pressed. */
 
+	function parseUpdateVersion(v) {
+		var m = /^(\d+)\.(\d+)\.(\d+)(?:-r(\d+))?$/.exec(String(v || '').replace(/^v/, ''));
+		if (!m) { return null; }
+		return [
+			parseInt(m[1], 10),
+			parseInt(m[2], 10),
+			parseInt(m[3], 10),
+			m[4] ? parseInt(m[4], 10) : 0
+		];
+	}
+
+	function compareUpdateVersions(a, b) {
+		var pa = parseUpdateVersion(a), pb = parseUpdateVersion(b);
+		if (!pa || !pb) { return null; }
+		for (var i = 0; i < 4; i++) {
+			if (pa[i] > pb[i]) { return 1; }
+			if (pa[i] < pb[i]) { return -1; }
+		}
+		return 0;
+	}
+
 	function renderUpdates(u) {
 		var box = FCC.$('#fcc-update-state');
 		if (!box) { return; }
 		box.innerHTML = '';
-		var l = u.luci_fcc || {}, f = u.fcc_runtime || {};
+		var l = u.luci_fcc || {};
 
 		function row(label, o) {
 			var status;
@@ -263,8 +284,7 @@
 				FCC.el('th', { text: FCC._('Status') })
 			])]),
 			FCC.el('tbody', {}, [
-				row(FCC._('LuCI App'), l),
-				row(FCC._('FCC Runtime'), f)
+				row(FCC._('LuCI App'), l)
 			])
 		]);
 		box.appendChild(table);
@@ -276,58 +296,93 @@
 			}));
 		}
 
-		/* The update button belongs to luci-app-fcc itself: the check compares
-		 * the installed package version with the latest GitHub release tag.
-		 * It lights only when the installed version is known, the check reached
-		 * GitHub, and the release is newer. */
+		/* Only luci-app-fcc is checked: the backend compares the installed
+		 * package version with the latest GitHub release tag, and does not
+		 * query the FCC runtime at all. Once a check has returned both
+		 * versions, Install update is available whether the release is newer
+		 * (install) or the same/older (reinstall); the button lights even when
+		 * the package is already up to date so it can be reinstalled. */
+		var checked = (l.checked === true || l.checked === 'true');
 		var installed = l.installed !== null && l.installed !== undefined
 			&& l.installed !== '' && l.installed !== false;
-		updateAvailable = installed
-			&& (l.checked === true || l.checked === 'true')
-			&& (l.update_available === true || l.update_available === 'true');
+		var latest = l.latest !== null && l.latest !== undefined
+			&& l.latest !== '' && l.latest !== false;
+		updateInfo = (checked && installed && latest)
+			? { installed: String(l.installed), latest: String(l.latest) }
+			: null;
 		var btn = FCC.$('#fcc-update-run');
-		if (btn) { btn.disabled = !updateAvailable; }
+		if (btn) { btn.disabled = !updateInfo; }
 	}
 
 	function checkUpdates() {
 		var box = FCC.$('#fcc-update-state');
-		if (!box) { return; }
+		if (!box) { return Promise.resolve(); }
+		updateInfo = null;
+		var btn = FCC.$('#fcc-update-run');
+		if (btn) { btn.disabled = true; }
 		box.innerHTML = '';
-		box.appendChild(FCC.el('div', { class: 'fcc-muted', text: FCC._('Checking…') }));
-		FCC.api('update_check', {}, { method: 'GET' })
+		box.appendChild(FCC.el('div', { class: 'fcc-muted fcc-update-status', text: FCC._('Checking…') }));
+		return FCC.api('update_check', {}, { method: 'GET' })
 			.then(renderUpdates)
 			.catch(function (err) { FCC.notice(box, 'fail', err.message); });
 	}
 
 	/* The result lives only in the page. Clearing it puts the block back to the
-	 * state it has before the first check, and takes "Update luci-app-fcc"
-	 * with it: the button may only be lit by a check the user is looking at. */
+	 * state it has before the first check, and takes "Install update" with it:
+	 * the button may only be lit by a check the user is looking at. */
 	function clearUpdateRecord() {
 		var box = FCC.$('#fcc-update-state');
 		if (!box) { return; }
 		box.innerHTML = '';
-		box.appendChild(FCC.el('div', { class: 'fcc-muted', text: FCC._('Not checked yet.') }));
-		updateAvailable = false;
+		box.appendChild(FCC.el('div', { class: 'fcc-muted fcc-update-status', text: FCC._('Not checked yet.') }));
+		updateInfo = null;
 		var btn = FCC.$('#fcc-update-run');
 		if (btn) { btn.disabled = true; }
 	}
 
 	function runUpdate() {
+		/* The runtime toolbar's Update button is a shortcut: it asks GitHub
+		 * first so it knows whether the click is an install or a reinstall,
+		 * then runs the same job as the block's Install update button. */
+		if (!updateInfo) {
+			checkUpdates().then(function () {
+				if (updateInfo) { runUpdate(); }
+			});
+			return;
+		}
+
+		var cmp = compareUpdateVersions(updateInfo.latest, updateInfo.installed);
+		var mode = 'reinstall';
+		var allowDowngrade = false;
+		if (cmp !== null && cmp > 0) {
+			mode = 'install';
+		} else if (cmp !== null && cmp < 0) {
+			if (!window.confirm(FCC._('Current version is newer than latest release. Downgrade and reinstall?'))) {
+				return;
+			}
+			allowDowngrade = true;
+		}
+		var params = { mode: mode };
+		if (allowDowngrade) { params.allow_downgrade = '1'; }
+
 		var btn = FCC.$('#fcc-update-run');
 		if (btn) { btn.disabled = true; }
-		/* Updates luci-app-fcc from the latest GitHub release. The job holds
-		 * fcc-update.lock, not the install lock; watching the wrong one
-		 * reported "finished" on the first poll, before the update had done
-		 * anything, which is what made the button look inert.
+		var toolbarBtn = FCC.$('#fcc-runtime-update');
+		if (toolbarBtn) { toolbarBtn.disabled = true; }
+		/* Installs or reinstalls luci-app-fcc from the latest GitHub release.
+		 * The job holds fcc-update.lock, not the install lock; watching the
+		 * wrong one reported "finished" on the first poll, before the update
+		 * had done anything, which is what made the button look inert.
 		 *
 		 * A successful install prints OK on its own line. The new package's
 		 * JS and translation files are already on disk, so reload once after
-		 * the job ends to load them; a no-op ("Already up to date") prints no
-		 * OK and stays on the page. */
-		runJobAction('update_luci', {}, 'update', 'fcc-update.log', function (lines) {
+		 * the job ends to load them; a failure leaves the record cleared and
+		 * the error in the job log. */
+		runJobAction('update_luci', params, 'update', 'fcc-update.log', function (lines) {
 			var ok = (lines || []).some(function (l) {
 				return String(l).trim() === 'OK';
 			});
+			if (toolbarBtn) { toolbarBtn.disabled = false; }
 			clearUpdateRecord();
 			if (ok) {
 				FCC.notice(FCC.$('#fcc-runtime-status'), 'ok',
@@ -474,17 +529,17 @@
 		 * install to an agent that does not need the failing thing, and is told
 		 * their install is blocked. */
 		if (agentPicker) { agentPicker.addEventListener('change', runDoctor); }
-		/* Both ways of starting a luci-app-fcc update — the toolbar button and
-		 * the one under the check result — run the same job and watch the same
-		 * lock, because the backend holds fcc-update.lock for this job and not
-		 * fcc-install.lock. */
+		/* Both ways of starting a luci-app-fcc install — the toolbar button
+		 * and the one under the check result — run the same job and watch the
+		 * same lock, because the backend holds fcc-update.lock for this job
+		 * and not fcc-install.lock. */
 		FCC.$('#fcc-runtime-update').addEventListener('click', runUpdate);
 		FCC.$('#fcc-runtime-clear').addEventListener('click', clearRecord);
 		FCC.$('#fcc-update-check').addEventListener('click', checkUpdates);
 		FCC.$('#fcc-update-run').addEventListener('click', runUpdate);
 		/* A page restored from the back/forward cache keeps the DOM it left,
 		 * disabled state included. The block opens at "Not checked yet" and
-		 * with "Update FCC" inert on every entry, whatever the last visit
+		 * with "Install update" inert on every entry, whatever the last visit
 		 * left behind. */
 		clearUpdateRecord();
 		/* Uninstall comes in two strengths, and the confirmation says which one

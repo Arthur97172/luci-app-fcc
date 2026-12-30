@@ -139,16 +139,21 @@ any time; changing the install path does not move an existing runtime.
 **3. Use an agent.** On the *Web Console* page, pick an agent and press
 **Start**. Each agent gets its own session, named `fcc-<agent>-NNN`.
 
-**4. Update.** *Install* → **Check for updates** → **Update luci-app-fcc**.
+**4. Update.** *Install* → **Check for updates** → **Install update**.
 The check runs only when that button is pressed; opening or returning to the
-tab does not reach the network. **Clear record**, after **Uninstall
-completely**, removes both the version table and the job record — progress bar
-and log — and disables **Update luci-app-fcc**. The update downloads the latest
+tab does not reach the network, and it checks only whether the `luci-app-fcc`
+package has an update — the FCC runtime is not checked. Once the check
+finishes, **Install update** is enabled: it installs the release when the
+release is newer than the installed version, and reinstalls it when the
+version is the same or older (a downgrade asks for confirmation first). The
+**LuCI Update** block also shows the **Project URL** as a clickable link.
+**Clear record** removes both the version table and the job record — progress
+bar and log — and disables **Install update**. Installing downloads the latest
 `luci-app-fcc` package from GitHub Releases (plus the Chinese language pack
 when it is installed), verifies the asset's SHA-256 digest from the release
-metadata, and installs it with the router's package manager (`ipk` or `apk`);
-the page reloads afterwards to load the new version. The FCC runtime under
-`/opt/fcc` is not changed.
+metadata, and installs or reinstalls it with the router's package manager
+(`ipk` or `apk`); the page reloads afterwards to load the new version. The FCC
+runtime under `/opt/fcc` is not changed.
 
 ---
 

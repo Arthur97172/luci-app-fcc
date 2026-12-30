@@ -327,7 +327,18 @@ function act_update_runtime(env, http) {
 function act_update_luci(env, http) {
 	if (!api.require_post(http))
 		return;
-	jobs.start_job(http, [ "update", "luci" ], "fcc-update.log", "update");
+	let mode = http.formvalue("mode");
+	let argv = [ "update", "luci" ];
+	if (mode != null && mode != "") {
+		if (mode != "install" && mode != "reinstall") {
+			fail(http, "invalid update mode");
+			return;
+		}
+		push(argv, mode);
+		if (mode == "reinstall" && http.formvalue("allow_downgrade") == "1")
+			push(argv, "1");
+	}
+	jobs.start_job(http, argv, "fcc-update.log", "update");
 };
 
 // ---------------------------------------------------------------------------

@@ -56,6 +56,33 @@
 
 .fcc-update-block h4 { margin: .3em 0 .3em; }
 
+/* The project URL row mirrors the LuCI update card's metadata: a dim label
+ * followed by the live repository link, wrapping cleanly on narrow screens.
+ * The left padding matches the table cell padding so the label lines up with
+ * the Component column above it, and the font size matches .cbi-button so the
+ * row reads at the same scale as Check for updates. */
+.fcc-update-project {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: .25em .5em;
+	margin: .35em 0 .65em;
+	padding-left: .6em;
+	font-size: .875rem;
+}
+
+.fcc-update-project-label { color: var(--fcc-text-dim); }
+
+/* The not-checked and checking lines are plain text rather than table cells;
+ * give them the same left inset as the project row so all three start on the
+ * Component column's edge. */
+.fcc-update-status { padding-left: .6em; }
+
+.fcc-update-project-link {
+	color: var(--fcc-accent);
+	word-break: break-all;
+}
+
 /* Basic Information's System and FCC sections are a grid of cards and nothing
  * else, so they were the only blocks on any page with no line of space under
  * them: every other section ends in a .fcc-toolbar or a log, both of which

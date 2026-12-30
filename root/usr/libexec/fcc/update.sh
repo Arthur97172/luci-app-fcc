@@ -13,9 +13,10 @@
 #      it means re-running the installer, which `update.sh runtime` does.
 #
 # Usage:
-#   update.sh check [--json]     Version report (JSON by default)
+#   update.sh check [--json]     luci-app-fcc version report (JSON)
 #   update.sh runtime [--agents a,b]
-#   update.sh luci               Install the latest luci-app-fcc release
+#   update.sh luci [install|reinstall [allow-downgrade]]
+#                                Install or force-reinstall the latest release
 #
 # Nothing here is fabricated: a check that cannot reach the network reports
 # "checked": false and a null version rather than guessing.
@@ -29,7 +30,6 @@ ROOT="$(fcc_root)"
 LOG="fcc-update.log"
 
 RELEASES_API_URL="${FCC_LUCI_RELEASES_URL:-https://api.github.com/repos/Arthur97172/luci-app-fcc/releases/latest}"
-PYPI_JSON_URL="${FCC_PYPI_JSON_URL:-https://pypi.org/pypi/free-claude-code/json}"
 PKG_NAME="luci-app-fcc"
 PKG_REPO="Arthur97172/luci-app-fcc"
 I18N_PKG_NAME="luci-i18n-fcc-zh-cn"
@@ -49,14 +49,6 @@ package_manager() {
 	if command -v apk >/dev/null 2>&1; then printf 'apk'
 	elif command -v opkg >/dev/null 2>&1; then printf 'opkg'
 	else printf 'unknown'; fi
-}
-
-upgrade_command() {
-	case "$(package_manager)" in
-		apk)  printf 'apk update && apk add --upgrade %s' "$PKG_NAME" ;;
-		opkg) printf 'opkg update && opkg install %s' "$PKG_NAME" ;;
-		*)    printf 'Install the %s package with your package manager.' "$PKG_NAME" ;;
-	esac
 }
 
 # ---------------------------------------------------------------------------
@@ -179,25 +171,8 @@ detect_i18n_installed() {
 }
 
 # ---------------------------------------------------------------------------
-# Latest FCC runtime version (PyPI JSON API — the same source uv installs from)
+# FCC runtime version (used to describe a runtime upgrade in the log)
 # ---------------------------------------------------------------------------
-latest_fcc_version() {
-	have_curl || return 1
-	_lfv_v="$(curl $CURL_OPTS "$PYPI_JSON_URL" 2>/dev/null \
-		| sed -n 's/.*"info"[^{]*{[^}]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
-		| head -n1)"
-	# sed over a single-line JSON blob: fall back to a targeted grep if the
-	# "info" object is not the first thing in the document.
-	if [ -z "$_lfv_v" ]; then
-		_lfv_v="$(curl $CURL_OPTS "$PYPI_JSON_URL" 2>/dev/null \
-			| tr ',' '\n' | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
-	fi
-	case "$_lfv_v" in
-		''|*[!0-9A-Za-z.+-]*) return 1 ;;
-	esac
-	printf '%s' "$_lfv_v"
-}
-
 installed_fcc_version() {
 	_ifv_v="$(fcc_cache_get fcc_version 2>/dev/null || true)"
 	if [ -z "$_ifv_v" ]; then
@@ -207,22 +182,12 @@ installed_fcc_version() {
 	printf '%s' "$_ifv_v"
 }
 
-runtime_installed_at() {
-	[ -r "$ROOT/runtime.json" ] || return 1
-	_ria_d="$(sed -n 's/.*"installed_at"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/runtime.json" | head -n1)"
-	[ -n "$_ria_d" ] || return 1
-	printf '%s' "$_ria_d"
-}
-
 # ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
 cmd_check() {
 	_luci_installed="$(installed_luci_package_version 2>/dev/null || true)"
 	_luci_latest="$(latest_luci_version 2>/dev/null || true)"
-	_fcc_installed="$(installed_fcc_version 2>/dev/null || true)"
-	_fcc_latest="$(latest_fcc_version 2>/dev/null || true)"
-	_fcc_at="$(runtime_installed_at 2>/dev/null || true)"
 
 	_luci_checked=false; _luci_update=null
 	if [ -n "$_luci_latest" ]; then
@@ -235,26 +200,13 @@ cmd_check() {
 			_luci_update=true
 		fi
 	fi
-	_fcc_checked=false; _fcc_update=null
-	if [ -n "$_fcc_latest" ] && [ -n "$_fcc_installed" ]; then
-		_fcc_checked=true
-		if [ "$_fcc_latest" = "$_fcc_installed" ]; then _fcc_update=false; else _fcc_update=true; fi
-	fi
 
 	printf '{\n'
-	printf '  "luci_fcc": {"installed": %s, "latest": %s, "checked": %s, "update_available": %s, "source": %s},\n' \
+	printf '  "luci_fcc": {"installed": %s, "latest": %s, "checked": %s, "update_available": %s, "source": %s}\n' \
 		"$(fcc_json_str "$_luci_installed")" \
 		"$(fcc_json_str_or_null "${_luci_latest:-}")" \
 		"$_luci_checked" "$_luci_update" \
 		"$(fcc_json_str "$RELEASES_API_URL")"
-	printf '  "fcc_runtime": {"installed": %s, "latest": %s, "checked": %s, "update_available": %s, "installed_at": %s, "source": %s},\n' \
-		"$(fcc_json_str_or_null "${_fcc_installed:-}")" \
-		"$(fcc_json_str_or_null "${_fcc_latest:-}")" \
-		"$_fcc_checked" "$_fcc_update" \
-		"$(fcc_json_str_or_null "${_fcc_at:-}")" \
-		"$(fcc_json_str "$PYPI_JSON_URL")"
-	printf '  "package_manager": %s,\n' "$(fcc_json_str "$(package_manager)")"
-	printf '  "upgrade_command": %s\n' "$(fcc_json_str "$(upgrade_command)")"
 	printf '}\n'
 }
 
@@ -366,8 +318,15 @@ download_luci_asset() {
 }
 
 cmd_luci() {
+	_clu_mode="${1:-auto}"
+	_clu_allow_downgrade="${2:-0}"
+	case "$_clu_mode" in
+		auto|install|reinstall) : ;;
+		*) luci_fail invalid_mode "$_clu_mode"; return 1 ;;
+	esac
 	_clu_tmp=""
 	_clu_lock=""
+	_clu_force=0
 	_clu_installed="$(installed_luci_package_version 2>/dev/null || true)"
 	if ! luci_version_valid "$_clu_installed"; then
 		luci_fail invalid_version "$_clu_installed"
@@ -411,12 +370,36 @@ cmd_luci() {
 
 	printf 'luci-app-fcc: installed %s, latest %s (%s)\n' \
 		"$_clu_installed" "$_clu_tag" "$_clu_pm"
-	if ! luci_ver_gt "$_clu_tag" "$_clu_installed"; then
-		printf 'Already up to date.\n'
-		luci_cleanup
-		trap - EXIT INT TERM HUP
-		return 0
-	fi
+	case "$_clu_mode" in
+		install)
+			if ! luci_ver_gt "$_clu_tag" "$_clu_installed"; then
+				luci_cleanup
+				trap - EXIT INT TERM HUP
+				luci_fail no_update
+				return 1
+			fi
+			;;
+		reinstall)
+			if luci_ver_gt "$_clu_installed" "$_clu_tag" \
+				&& [ "$_clu_allow_downgrade" != "1" ]; then
+				printf 'ERROR=downgrade_required\nLATEST=%s\n' "$_clu_tag"
+				luci_cleanup
+				trap - EXIT INT TERM HUP
+				return 1
+			fi
+			_clu_force=1
+			;;
+		*)
+			if luci_ver_gt "$_clu_installed" "$_clu_tag"; then
+				printf 'ERROR=downgrade_required\nLATEST=%s\n' "$_clu_tag"
+				luci_cleanup
+				trap - EXIT INT TERM HUP
+				return 1
+			elif ! luci_ver_gt "$_clu_tag" "$_clu_installed"; then
+				_clu_force=1
+			fi
+			;;
+	esac
 
 	if [ "$_clu_pm" = "apk" ]; then
 		_clu_main_name="luci-app-fcc-${_clu_tag}.apk"
@@ -476,10 +459,18 @@ cmd_luci() {
 	set -- "$_clu_main_file"
 	if [ -n "$_clu_i18n_file" ]; then set -- "$@" "$_clu_i18n_file"; fi
 	if [ "$_clu_pm" = "apk" ]; then
-		_clu_out="$(apk add --allow-untrusted "$@" 2>&1)"
+		if [ "$_clu_force" -eq 1 ]; then
+			_clu_out="$(apk add --allow-untrusted --force-reinstall "$@" 2>&1)"
+		else
+			_clu_out="$(apk add --allow-untrusted "$@" 2>&1)"
+		fi
 		_clu_rc=$?
 	else
-		_clu_out="$(opkg install "$@" 2>&1)"
+		if [ "$_clu_force" -eq 1 ]; then
+			_clu_out="$(opkg install --force-reinstall --force-downgrade "$@" 2>&1)"
+		else
+			_clu_out="$(opkg install "$@" 2>&1)"
+		fi
 		_clu_rc=$?
 	fi
 	[ -n "$_clu_out" ] && printf '%s\n' "$_clu_out"
@@ -498,7 +489,11 @@ cmd_luci() {
 
 	_chu_after="$(installed_luci_package_version 2>/dev/null || true)"
 	printf 'OK\nPM=%s\nLATEST=%s\n' "$_clu_pm" "$_clu_tag"
-	printf 'luci-app-fcc updated: %s -> %s\n' "$_clu_installed" "${_chu_after:-$_clu_tag}"
+	if [ "$_clu_force" -eq 1 ]; then
+		printf 'luci-app-fcc reinstalled: %s -> %s\n' "$_clu_installed" "${_chu_after:-$_clu_tag}"
+	else
+		printf 'luci-app-fcc updated: %s -> %s\n' "$_clu_installed" "${_chu_after:-$_clu_tag}"
+	fi
 	luci_cleanup
 	trap - EXIT INT TERM HUP
 	return 0
@@ -507,6 +502,6 @@ cmd_luci() {
 case "${1:-}" in
 	check)   shift; cmd_check "$@" ;;
 	runtime) shift; cmd_runtime "$@" ;;
-	luci)    cmd_luci ;;
-	*) echo "usage: update.sh {check [--json] | runtime [--agents a,b] | luci}" >&2; exit 2 ;;
+	luci)    shift; cmd_luci "$@" ;;
+	*) echo "usage: update.sh {check [--json] | runtime [--agents a,b] | luci [install|reinstall [1]]}" >&2; exit 2 ;;
 esac

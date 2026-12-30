@@ -2268,7 +2268,7 @@ test_basic_information_controls_are_manual_and_named() {
 	assert_contains "$(cat "$_ts_js")" "FCC.\$('#fcc-info-log').textContent = ''" \
 		"and empties the pane rather than any file"
 
-	# Refresh is gone; the block's toolbar is Check for updates and Update luci-app-fcc.
+	# Refresh is gone; the block's toolbar is Check for updates and Install update.
 	assert_not_contains "$(cat "$_ts_info")" 'fcc-info-refresh' \
 		"the update section no longer has a Refresh button"
 	assert_not_contains "$(cat "$_ts_js")" 'fcc-info-refresh' \
@@ -2295,7 +2295,23 @@ test_basic_information_controls_are_manual_and_named() {
 	assert_contains "$_ts_updates" 'id="fcc-update-check"' \
 		"Check for updates is in the block's toolbar"
 	assert_contains "$_ts_updates" 'id="fcc-update-run"' \
-		"Update luci-app-fcc is in the update toolbar"
+		"Install update is in the update toolbar"
+	assert_contains "$_ts_updates" '{{ _("Install update") }}' \
+		"and the button is named Install update"
+	assert_contains "$_ts_updates" '{{ _("LuCI Update") }}' \
+		"and the block is named LuCI Update"
+	assert_contains "$_ts_updates" '{{ _("Project URL") }}' \
+		"the update block labels the project URL"
+	assert_contains "$_ts_updates" 'href="https://github.com/Arthur97172/luci-app-fcc"' \
+		"and links to the luci-app-fcc repository"
+	_ts_css_project="$(sed -n '/^\.fcc-update-project {/,/^}/p' "$ROOT/htdocs/luci-static/resources/fcc/fcc.css")"
+	assert_contains "$_ts_css_project" 'padding-left: .6em;' \
+		"the project URL aligns with the update table's Component column"
+	assert_contains "$_ts_css_project" 'font-size: .875rem;' \
+		"the project URL uses the same font size as the update button"
+	_ts_css_status="$(sed -n '/^\.fcc-update-status {/,/^}/p' "$ROOT/htdocs/luci-static/resources/fcc/fcc.css")"
+	assert_contains "$_ts_css_status" 'padding-left: .6em;' \
+		"the not-checked and checking lines align with the project URL row"
 	_ts_after_update="$(sed -n '/id="fcc-update-run"/,/<\/div>/p' "$_ts_install_view")"
 	# The update toolbar has the two buttons that act on the update; the third
 	# one was a Clear that duplicated the runtime toolbar's, so it is gone.
@@ -2313,34 +2329,44 @@ test_basic_information_controls_are_manual_and_named() {
 		"no code path runs a check on its own, not even after an update"
 	assert_contains "$(cat "$_ts_install_js")" "text: FCC._('Not checked yet.')" \
 		"which is one shared sentence"
-	assert_contains "$(cat "$_ts_install_js")" 'updateAvailable = false;' \
-		"clearing also drops the pending update"
-	assert_contains "$(cat "$_ts_install_js")" 'btn.disabled = true;' \
-		"and disables Update FCC until a new check"
-	# The button follows luci-app-fcc's package version, not the runtime's.
-	# Testing the installed field for `true` left the button disabled after a
-	# check that found an update, so the click did nothing.
-	assert_not_contains "$(cat "$_ts_install_js")" 'l.installed === true' \
+	_ts_clear="$(sed -n '/function clearUpdateRecord()/,/^	}$/p' "$_ts_install_js")"
+	assert_contains "$_ts_clear" 'updateInfo = null;' \
+		"clearing also drops the checked versions"
+	assert_contains "$_ts_clear" 'btn.disabled = true;' \
+		"and disables Install update until a new check"
+	# The check result covers luci-app-fcc only: the FCC runtime row and its
+	# fields are gone from the update block.
+	_ts_render="$(sed -n '/function renderUpdates(u)/,/^	}$/p' "$_ts_install_js")"
+	assert_not_contains "$_ts_render" 'fcc_runtime' \
+		"the update block does not read an FCC runtime check result"
+	assert_not_contains "$_ts_render" "row(FCC._('FCC Runtime')" \
+		"and renders no FCC Runtime row"
+	assert_contains "$_ts_render" 'updateInfo = (checked && installed && latest)' \
+		"Install update lights once both luci-app-fcc versions are known"
+	assert_contains "$_ts_render" 'btn.disabled = !updateInfo;' \
+		"even when the package is already up to date, so it can be reinstalled"
+	assert_not_contains "$_ts_render" 'l.installed === true' \
 		"the check result's installed field is not treated as a boolean"
-	assert_not_contains "$(cat "$_ts_install_js")" \
-		"&& (f.update_available === true || f.update_available === 'true');" \
-		"the button does not light from the runtime's update state"
-	assert_contains "$(cat "$_ts_install_js")" \
-		"&& (l.update_available === true || l.update_available === 'true');" \
-		"the button lights from a checked luci-app-fcc package with an update"
 
 	# The update holds fcc-update.lock, so the page must follow that lock. A
 	# watch on 'install' found nothing on the first poll and reported the job
 	# finished before it had started, which is why the button looked inert.
 	assert_contains "$(cat "$_ts_install_js")" \
-		"runJobAction('update_luci', {}, 'update', 'fcc-update.log', function (lines)" \
-		"the luci-app-fcc update watches its own lock and clears the record when it ends"
+		"runJobAction('update_luci', params, 'update', 'fcc-update.log', function (lines)" \
+		"the luci-app-fcc install watches its own lock and clears the record when it ends"
 	assert_contains "$(cat "$_ts_install_js")" "String(l).trim() === 'OK'" \
 		"a successful package install is recognised from the job log"
 	assert_contains "$(cat "$_ts_install_js")" 'window.location.reload()' \
 		"and the page reloads to load the new package's files"
+	assert_contains "$(cat "$_ts_install_js")" "mode = 'install';" \
+		"a newer release is installed as an update"
+	assert_contains "$(cat "$_ts_install_js")" "var mode = 'reinstall';" \
+		"an up-to-date or older release is force-reinstalled"
+	assert_contains "$(cat "$_ts_install_js")" \
+		"Current version is newer than latest release. Downgrade and reinstall?" \
+		"and a downgrade asks for confirmation first"
 	assert_not_contains "$(cat "$_ts_install_js")" \
-		"runJobAction('update_luci', {}, 'install'" \
+		"runJobAction('update_luci', params, 'install'" \
 		"and never the install lock"
 	assert_not_contains "$(cat "$_ts_install_js")" \
 		"runJobAction('update_runtime'" \

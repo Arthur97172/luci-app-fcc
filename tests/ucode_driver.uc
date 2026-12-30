@@ -1893,6 +1893,24 @@ if (getenv("FCC_UCODE_PROXY_TEST") != null && getenv("FCC_UCODE_PROXY_TEST") != 
 		sprintf("log=%J", file_text(update_log)));
 	t.eq("ctrl/update_luci_argv", calls(), "update|luci|");
 
+	remove_file(update_log);
+	clear_log();
+	r = call_action("update_luci", "POST", { mode: "reinstall", allow_downgrade: "1" });
+	t.check("ctrl/update_luci_reinstall_started",
+		r.json != null && r.json.ok == true, sprintf("body=%J", r.body));
+	t.check("ctrl/update_luci_reinstall_log_written",
+		wait_for(update_log, "update-done", 40),
+		sprintf("log=%J", file_text(update_log)));
+	t.eq("ctrl/update_luci_reinstall_argv", calls(), "update|luci|reinstall|1|");
+
+	remove_file(update_log);
+	clear_log();
+	r = call_action("update_luci", "POST", { mode: "bogus" });
+	t.check("ctrl/update_luci_invalid_mode",
+		r.state.status_code == 400 && r.json != null &&
+		r.json.error == "invalid update mode" && calls() == "",
+		sprintf("status=%J body=%J calls=%J", r.state.status_code, r.body, calls()));
+
 	let lockpath = jobs.lock_path("install");
 	if (!paths.file_exists(lockpath)) {
 		exec.run_argv("/bin/mkdir", [ "-p", lockpath ]);

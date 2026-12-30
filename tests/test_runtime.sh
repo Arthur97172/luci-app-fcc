@@ -7848,7 +7848,7 @@ luci_update_stubs() {
 	_lus_main_sha="$(sha256sum "$_lus_fix/main.apk" | awk '{print $1}')"
 	_lus_i18n_sha="$(sha256sum "$_lus_fix/i18n.apk" | awk '{print $1}')"
 	printf '2.0.1\n' > "$_lus_fix/version-installed"
-	printf '{"info": {"version": "6.16.4"}}\n' > "$_lus_fix/pypi.json"
+	: > "$_lus_fix/curl.log"
 	: > "$_lus_fix/apk.log"
 	: > "$_lus_fix/opkg.log"
 	: > "$SANDBOX/luci-tmp/luci-indexcache"
@@ -7893,6 +7893,7 @@ while [ \$# -gt 0 ]; do
 		*) url="\$1"; shift ;;
 	esac
 done
+printf '%s\n' "\$url" >> "$_lus_fix/curl.log"
 if [ -n "\$out" ]; then
 	case "\$url" in
 		*/luci-i18n-fcc-zh-cn-*.apk) cp "$_lus_fix/i18n.apk" "\$out" ;;
@@ -7903,7 +7904,7 @@ if [ -n "\$out" ]; then
 	esac
 else
 	case "\$url" in
-		*pypi.org*) cat "$_lus_fix/pypi.json" ;;
+		*pypi.org*) exit 22 ;;
 		*) cat "$_lus_fix/release.json" ;;
 	esac
 fi
@@ -8092,17 +8093,75 @@ test_luci_self_update_installs_latest_release() {
 		"with the verified language pack content"
 }
 
-test_luci_self_update_is_a_noop_when_current() {
+test_luci_self_update_reinstalls_when_current() {
 	luci_update_stubs
 	_lf="$SANDBOX/luci-fixture"
 	printf '2.0.2-r1\n' > "$_lf/version-installed"
 
 	_out="$(luci_update_run 'cmd_luci')"
-	assert_contains "$_out" 'Already up to date.' \
-		"no install runs when the release tag equals the installed version"
+	assert_contains "$_out" 'OK' \
+		"the default action reinstalls the release when it matches the installed version"
+	assert_contains "$_out" 'luci-app-fcc reinstalled:' \
+		"and reports it as a reinstall"
+	assert_contains "$(cat "$_lf/apk.log")" 'add --allow-untrusted --force-reinstall' \
+		"apk is asked to force-reinstall the verified local package"
+	assert_contains "$(cat "$_lf/apk.log")" 'luci-app-fcc-2.0.2-r1.apk' \
+		"with the release package"
+	assert_eq "main package 2.0.2-r1" \
+		"$(cat "$_lf/installed/luci-app-fcc-2.0.2-r1.apk")" \
+		"the verified package content reaches apk"
+	assert_no "the update lock is released" test -e "$SANDBOX/luci-locks/fcc-update.lock"
+	assert_eq "" "$(ls -d "$SANDBOX/luci-tmp"/fcc-luci-update.* 2>/dev/null)" \
+		"the temporary download directory is removed"
+}
+
+test_luci_self_update_install_refuses_when_current() {
+	luci_update_stubs
+	_lf="$SANDBOX/luci-fixture"
+	printf '2.0.2-r1\n' > "$_lf/version-installed"
+
+	_out="$(luci_update_run 'cmd_luci install')"
+	assert_contains "$_out" 'ERROR=no_update' \
+		"an explicit install refuses when the release is not newer"
 	assert_not_contains "$_out" 'OK' "and no success marker is printed"
 	assert_eq "" "$(cat "$_lf/apk.log")" "the package manager is not called"
 	assert_no "no package is staged" test -d "$_lf/installed"
+	assert_no "the update lock is released" test -e "$SANDBOX/luci-locks/fcc-update.lock"
+}
+
+test_luci_self_update_reinstall_guards_downgrade() {
+	luci_update_stubs
+	_lf="$SANDBOX/luci-fixture"
+	printf '2.0.3-r1\n' > "$_lf/version-installed"
+
+	_out="$(luci_update_run 'cmd_luci reinstall')"
+	assert_contains "$_out" 'ERROR=downgrade_required' \
+		"a reinstall refuses to downgrade without confirmation"
+	assert_contains "$_out" 'LATEST=2.0.2-r1' \
+		"and reports the release it would install"
+	assert_eq "" "$(cat "$_lf/apk.log")" "the package manager is not called"
+	assert_no "no package is staged" test -d "$_lf/installed"
+	assert_no "the update lock is released" test -e "$SANDBOX/luci-locks/fcc-update.lock"
+
+	_out="$(luci_update_run 'cmd_luci reinstall 1')"
+	assert_contains "$_out" 'OK' \
+		"an allowed downgrade reinstalls the release"
+	assert_contains "$(cat "$_lf/apk.log")" '--force-reinstall' \
+		"with apk's force-reinstall flag"
+	assert_no "the update lock is released" test -e "$SANDBOX/luci-locks/fcc-update.lock"
+}
+
+test_luci_self_update_reinstalls_with_opkg() {
+	luci_update_stubs
+	_lf="$SANDBOX/luci-fixture"
+	printf '2.0.2-r1\n' > "$_lf/version-installed"
+
+	_out="$(luci_update_run_with "$SANDBOX/luci-bin-opkg" 'cmd_luci reinstall')"
+	assert_contains "$_out" 'OK' "opkg reinstalls the matching release"
+	assert_contains "$(cat "$_lf/opkg.log")" 'install --force-reinstall --force-downgrade' \
+		"opkg is asked to force-reinstall the verified ipk"
+	assert_contains "$(cat "$_lf/opkg.log")" 'luci-app-fcc_2.0.2-r1_all.ipk' \
+		"with the ipk main package"
 	assert_no "the update lock is released" test -e "$SANDBOX/luci-locks/fcc-update.lock"
 }
 
@@ -8152,14 +8211,21 @@ test_luci_self_update_check_reports_availability() {
 	assert_contains "$_out" \
 		'"luci_fcc": {"installed": "2.0.1-r1", "latest": "2.0.2-r1", "checked": true, "update_available": true, "source": "https://api.github.com/repos/Arthur97172/luci-app-fcc/releases/latest"}' \
 		"the check compares the installed package version with the latest release tag"
-	assert_contains "$_out" '"fcc_runtime":' \
-		"and still reports the runtime row"
+	assert_not_contains "$_out" '"fcc_runtime":' \
+		"and no longer checks or reports the FCC runtime version"
+	assert_contains "$(cat "$_lf/curl.log")" '/releases/latest' \
+		"the check queries the GitHub release endpoint"
+	assert_not_contains "$(cat "$_lf/curl.log")" 'pypi.org' \
+		"and never queries PyPI for a runtime version"
 
+	: > "$_lf/curl.log"
 	printf '2.0.2-r1\n' > "$_lf/version-installed"
 	_out="$(luci_update_run 'cmd_check')"
 	assert_contains "$_out" \
 		'"luci_fcc": {"installed": "2.0.2-r1", "latest": "2.0.2-r1", "checked": true, "update_available": false, "source": "https://api.github.com/repos/Arthur97172/luci-app-fcc/releases/latest"}' \
 		"a matching release tag reports no luci-app-fcc update"
+	assert_not_contains "$(cat "$_lf/curl.log")" 'pypi.org' \
+		"and a matching release still does not query PyPI"
 }
 
 test_luci_self_update_uses_opkg_on_legacy_routers() {
