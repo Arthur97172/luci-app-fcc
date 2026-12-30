@@ -1882,6 +1882,7 @@ if (getenv("FCC_UCODE_PROXY_TEST") != null && getenv("FCC_UCODE_PROXY_TEST") != 
 		sprintf("log=%J", file_text(update_log)));
 	t.eq("ctrl/update_runtime_argv", calls(), "update|runtime|");
 
+	remove_file(update_log);
 	clear_log();
 	r = call_action("update_luci", "POST", {});
 	t.check("ctrl/update_luci_started",
