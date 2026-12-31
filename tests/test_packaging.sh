@@ -247,6 +247,22 @@ test_postrm_uninstalls_cleanly() {
 	assert_contains "$_ts_pr" 'IPKG_INSTROOT' \
 		"the removal is a no-op during an image build"
 
+	# opkg also runs postrm while replacing the package ("upgrade" and the
+	# rollback verbs, with PKG_UPGRADE=1). Letting the body above run there
+	# restarts rpcd and deletes /etc/config/fcc during a self-update: the
+	# browser's job poll gets 403 forever and the progress bar stays frozen on
+	# the last line it saw.
+	assert_contains "$_ts_pr" 'PKG_UPGRADE' \
+		"an upgrade is detected through PKG_UPGRADE"
+	assert_contains "$_ts_pr" 'upgrade|abort-upgrade|abort-install|disappear' \
+		"the postrm exits on every opkg replacement verb"
+
+	# A same-version reinstall is a remove+install to opkg: postrm runs as
+	# "remove" with no PKG_UPGRADE, so the update job's own lock is the sign
+	# that this is a self-update and not a real removal.
+	assert_contains "$_ts_pr" 'fcc-update.lock' \
+		"a reinstall while the self-update lock is held leaves the config and session alone"
+
 	# The runtime and its user data are not the package's to delete.
 	assert_not_contains "$_ts_pr" 'rm -rf /opt/fcc' \
 		"the runtime under /opt/fcc is left alone"

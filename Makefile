@@ -16,7 +16,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-fcc
-PKG_VERSION:=$(strip $(shell cat $(CURDIR)/VERSION 2>/dev/null || echo 2.1.0))
+PKG_VERSION:=$(strip $(shell cat $(CURDIR)/VERSION 2>/dev/null || echo 2.1.1))
 # Section 62 names the release and its tag after the full version — the release
 # carrying luci-app-fcc_2.0.1-r1_all.ipk is called 2.0.1-r1 — so a release
 # number is never reused, and every push is a new release rather than the same
@@ -161,7 +161,7 @@ define Package/luci-app-fcc/install
 	$(INSTALL_DIR) $(1)/usr/share/luci-app-fcc
 	$(INSTALL_DATA) ./VERSION $(1)/usr/share/luci-app-fcc/VERSION
 	# Full package version, release suffix included, used by the self-update
-	# check to compare against the GitHub release tag (2.1.0-r1).
+	# check to compare against the GitHub release tag (2.1.1-r1).
 	printf '%s-r%s\n' "$(PKG_VERSION)" "$(PKG_RELEASE)" > $(1)/usr/share/luci-app-fcc/PACKAGE_VERSION
 	$(INSTALL_DATA) ./root/usr/share/luci-app-fcc/agents.conf $(1)/usr/share/luci-app-fcc/agents.conf
 	$(INSTALL_DATA) ./root/usr/share/luci-app-fcc/runtime.conf $(1)/usr/share/luci-app-fcc/runtime.conf
@@ -236,15 +236,38 @@ endef
 # sessions; only `restart` drops them.
 define Package/luci-app-fcc/postrm
 #!/bin/sh
-[ -n "$${IPKG_INSTROOT}" ] || {
-	rm -f /etc/config/fcc
-	rm -f /tmp/luci-indexcache* 2>/dev/null
-	rm -rf /tmp/luci-modulecache 2>/dev/null
-	[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd restart >/dev/null 2>&1
-	# Intentionally do NOT remove /opt/fcc (runtime + user data).
-	# Removing the FCC runtime is an explicit user action (fcc-env uninstall).
-	exit 0
-}
+[ -n "$${IPKG_INSTROOT}" ] && exit 0
+
+# opkg runs postrm on real removal, but also with "upgrade" (and the rollback
+# verbs) while replacing the package; apk registers it as post-deinstall,
+# which only runs on real removal. The restart below kills every LuCI session,
+# so running it during a self-update logs the tab out mid-job: its progress
+# poll then gets 403 forever and the page never learns the update finished.
+# A replacement must also keep /etc/config/fcc — opkg preserves the conffile,
+# but deleting it here wiped the user's settings on every reinstall.
+[ "$${PKG_UPGRADE}" = "1" ] && exit 0
+case "$${1:-}" in
+	upgrade|abort-upgrade|abort-install|disappear)
+		exit 0
+		;;
+esac
+
+# Same-version reinstall (the "Install update" path when the release is already
+# installed) is a remove+install to opkg: it runs postrm as "remove" with no
+# PKG_UPGRADE. The self-update holds its own lock across the package-manager
+# call, so that lock is the reliable sign that this is an update, not the user
+# uninstalling the package.
+for _fcc_lock in /var/lock/fcc-update.lock /tmp/fcc-update.lock; do
+	[ -d "$$_fcc_lock" ] && exit 0
+done
+
+rm -f /etc/config/fcc
+rm -f /tmp/luci-indexcache* 2>/dev/null
+rm -rf /tmp/luci-modulecache 2>/dev/null
+[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd restart >/dev/null 2>&1
+# Intentionally do NOT remove /opt/fcc (runtime + user data).
+# Removing the FCC runtime is an explicit user action (fcc-env uninstall).
+exit 0
 endef
 
 # ---------------------------------------------------------------------------
