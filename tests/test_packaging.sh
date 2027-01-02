@@ -746,6 +746,13 @@ test_the_console_has_a_function_key_row_above_the_terminal() {
 		"the key row has its own terminal-dark style"
 	assert_contains "$(cat "$_ts_css")" '.fcc-term-keys[hidden] { display: none; }' \
 		"and stays hidden despite being flex"
+	_ts_key_size="$(sed -n '/Single-glyph arrows/,/^}/p' "$_ts_css")"
+	assert_contains "$_ts_key_size" '.fcc-term-key[data-key="esc"],' \
+		"the letter keys share a fixed width"
+	assert_contains "$_ts_key_size" '.fcc-term-key[data-key="up"],' \
+		"with the arrow keys"
+	assert_contains "$_ts_key_size" 'width: 3em;' \
+		"so arrows render the same size as ESC/TAB/DEL"
 
 	assert_contains "$_ts_jsrc" 'function pressKeybarKey(key)' \
 		"the script handles key-row presses"

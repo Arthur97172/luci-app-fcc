@@ -16,7 +16,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-fcc
-PKG_VERSION:=$(strip $(shell cat $(CURDIR)/VERSION 2>/dev/null || echo 2.1.2))
+PKG_VERSION:=$(strip $(shell cat $(CURDIR)/VERSION 2>/dev/null || echo 2.1.3))
 # Section 62 names the release and its tag after the full version — the release
 # carrying luci-app-fcc_2.0.1-r1_all.ipk is called 2.0.1-r1 — so a release
 # number is never reused, and every push is a new release rather than the same
@@ -161,7 +161,7 @@ define Package/luci-app-fcc/install
 	$(INSTALL_DIR) $(1)/usr/share/luci-app-fcc
 	$(INSTALL_DATA) ./VERSION $(1)/usr/share/luci-app-fcc/VERSION
 	# Full package version, release suffix included, used by the self-update
-	# check to compare against the GitHub release tag (2.1.2-r1).
+	# check to compare against the GitHub release tag (2.1.3-r1).
 	printf '%s-r%s\n' "$(PKG_VERSION)" "$(PKG_RELEASE)" > $(1)/usr/share/luci-app-fcc/PACKAGE_VERSION
 	$(INSTALL_DATA) ./root/usr/share/luci-app-fcc/agents.conf $(1)/usr/share/luci-app-fcc/agents.conf
 	$(INSTALL_DATA) ./root/usr/share/luci-app-fcc/runtime.conf $(1)/usr/share/luci-app-fcc/runtime.conf

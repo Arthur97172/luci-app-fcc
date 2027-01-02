@@ -409,6 +409,24 @@ table.fcc-table tr.fcc-row-active { background: rgba(25, 118, 210, .08); }
 	-webkit-tap-highlight-color: transparent;
 }
 
+/* Single-glyph arrows and three-letter keys share one fixed width so the
+ * arrow keys match ESC/TAB/DEL instead of shrinking to their narrower glyph. */
+.fcc-term-key[data-key="esc"],
+.fcc-term-key[data-key="tab"],
+.fcc-term-key[data-key="del"],
+.fcc-term-key[data-key="up"],
+.fcc-term-key[data-key="down"],
+.fcc-term-key[data-key="left"],
+.fcc-term-key[data-key="right"] {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	width: 3em;
+	padding-left: 0;
+	padding-right: 0;
+}
+
 .fcc-term-key:hover { background: #3f3f3f; }
 .fcc-term-key:active { background: #4a4a4a; }
 
