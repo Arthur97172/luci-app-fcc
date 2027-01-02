@@ -334,16 +334,20 @@
 	/*
 	 * The function-key row above the terminal.
 	 *
-	 * A touch screen has no Esc or arrow row, so these seven buttons send the
-	 * bytes the corresponding keys would: the escape byte, tab, DEL (the erase
-	 * byte terminals send as 0x7f) and the ANSI cursor sequences. Arrows are
-	 * SS3 in applications that enabled DECCKM (vim, less and other full-screen
-	 * tools) and CSI everywhere else, matching xterm's own keyboard handling.
+	 * A touch screen has no Esc, Tab, arrow or modifier combination row, so
+	 * these nine buttons send the bytes the corresponding keys would: the
+	 * escape byte, tab, DEL (the erase byte terminals send as 0x7f), the
+	 * Shift+Tab reverse-tab sequence, Ctrl+C (the interrupt byte) and the ANSI
+	 * cursor sequences. Arrows are SS3 in applications that enabled DECCKM
+	 * (vim, less and other full-screen tools) and CSI everywhere else, matching
+	 * xterm's own keyboard handling.
 	 */
 	var KEY_BYTES = {
 		esc: '\x1b',
 		tab: '\t',
-		del: '\x7f'
+		del: '\x7f',
+		shifttab: '\x1b[Z',
+		ctrlc: '\x03'
 	};
 	var ARROW_FINALS = { up: 'A', down: 'B', left: 'D', right: 'C' };
 

@@ -723,15 +723,19 @@ test_the_console_has_a_function_key_row_above_the_terminal() {
 		"left arrow"
 	assert_contains "$_ts_bar" 'data-key="right">→</button>' \
 		"right arrow"
+	assert_contains "$_ts_bar" 'data-key="shifttab">Shift+Tab</button>' \
+		"Shift+Tab"
+	assert_contains "$_ts_bar" 'data-key="ctrlc">Ctrl+C</button>' \
+		"Ctrl+C"
 
 	_ts_order="$(printf '%s\n' "$_ts_bar" | grep -o 'data-key="[a-z]*"' \
 		| sed 's/data-key="//; s/"//' | tr '\n' ' ')"
-	assert_eq "esc tab del up down left right " "$_ts_order" \
+	assert_eq "esc tab del shifttab ctrlc up down left right " "$_ts_order" \
 		"the keys are in the requested order"
 	assert_not_contains "$_ts_bar" 'data-key="ctrl"' \
-		"there is no CTRL key in the row"
+		"there is no bare CTRL key in the row"
 	assert_not_contains "$_ts_bar" 'data-key="shift"' \
-		"and no SHIFT key either"
+		"and no bare SHIFT key either"
 
 	_ts_keys_at="$(grep -n 'id="fcc-term-keys"' "$_ts_view" | cut -d: -f1)"
 	_ts_term_at="$(grep -n 'id="fcc-term"' "$_ts_view" | cut -d: -f1)"
@@ -757,6 +761,10 @@ test_the_console_has_a_function_key_row_above_the_terminal() {
 		"TAB sends the tab byte"
 	assert_contains "$_ts_jsrc" "del: '\\x7f'" \
 		"DEL sends the erase byte"
+	assert_contains "$_ts_jsrc" "shifttab: '\\x1b[Z'" \
+		"Shift+Tab sends the reverse-tab sequence"
+	assert_contains "$_ts_jsrc" "ctrlc: '\\x03'" \
+		"Ctrl+C sends the interrupt byte"
 	assert_contains "$_ts_jsrc" "var ARROW_FINALS = { up: 'A', down: 'B', left: 'D', right: 'C' };" \
 		"the arrows use the ANSI CSI final bytes"
 	assert_contains "$_ts_jsrc" 'applicationCursorKeysMode' \

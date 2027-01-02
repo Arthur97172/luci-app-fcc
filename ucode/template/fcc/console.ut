@@ -74,6 +74,8 @@
 			<button type="button" class="fcc-term-key" data-key="esc">ESC</button>
 			<button type="button" class="fcc-term-key" data-key="tab">TAB</button>
 			<button type="button" class="fcc-term-key" data-key="del">DEL</button>
+			<button type="button" class="fcc-term-key" data-key="shifttab">Shift+Tab</button>
+			<button type="button" class="fcc-term-key" data-key="ctrlc">Ctrl+C</button>
 			<button type="button" class="fcc-term-key" data-key="up">↑</button>
 			<button type="button" class="fcc-term-key" data-key="down">↓</button>
 			<button type="button" class="fcc-term-key" data-key="left">←</button>
